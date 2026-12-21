@@ -37,6 +37,10 @@ export interface Panorama {
 
 /** How far the curve is carried straight on past the last bone found at each end (mm). */
 const EXTEND_MM = 40;
+/** How far to the tongue side and the cheek side of the slab's middle metal is looked for (mm). */
+const METAL_INWARD_MM = -24;
+const METAL_OUTWARD_MM = 40;
+const METAL_STEP_MM = 0.6;
 /** How far above and below the bite the image reaches (mm). */
 const ABOVE_BITE_MM = 68;
 const BELOW_BITE_MM = 58;
@@ -101,6 +105,10 @@ interface Arch {
   biteMm: number;
   colMm: number;
   air: number;
+  /** Values above this are metal (implants, crowns, brackets), not anatomy. */
+  metal: number;
+  /** Per level of the field: whether any metal lies at that height. */
+  metalAt: Uint8Array;
 }
 
 /** A starting curve found at one or two heights, as distance from an origin along each ray. */
@@ -690,11 +698,25 @@ function findArch(vol: Volume, g: Grid): Arch {
     for (let k = 0; k < levels; k++) field[k * tracked + c] = smooth[k];
   }
 
+  // Metal is far denser than enamel on every scanner; where the scale is compressed, 3000 is
+  // still above bone and dentine.
+  const metal = Math.max(3000, teethLevel * 1.6);
+  const metalAt = new Uint8Array(levels);
+  for (let z = 0; z < cz; z++) {
+    for (let i = z * slice, end = i + slice; i < end; i++) {
+      if (coarse[i] > metal) {
+        // Mark the neighbouring levels too, as the coarse copy skips slices between them.
+        metalAt[Math.max(0, z - 1)] = metalAt[z] = metalAt[Math.min(cz - 1, z + 1)] = 1;
+        break;
+      }
+    }
+  }
+
   return {
     n, baseX, baseY, normalX, normalY,
     field, levels, tracked, colStride,
     levelStartMm: 0.5 * pitchZ, levelStepMm: pitchZ,
-    biteMm: seed.biteMm, colMm, air,
+    biteMm: seed.biteMm, colMm, air, metal, metalAt,
   };
 }
 
@@ -763,9 +785,13 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   const w01 = new Float32Array(n * STEPS);
   const w11 = new Float32Array(n * STEPS);
   const airShare = new Float32Array(n);
+  const midX = new Float64Array(n);
+  const midY = new Float64Array(n);
   const fillTable = (zMm: number): void => {
     for (let i = 0; i < n; i++) {
       const [px, py] = centre(i, zMm);
+      midX[i] = px;
+      midY[i] = py;
       let outside = 0;
       for (let k = 0; k < STEPS; k++) {
         const f = (k / (STEPS - 1)) * 2 - 1;
@@ -798,6 +824,10 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   const zBottom = Math.max(0, Math.floor((a.biteMm - BELOW_BITE_MM) / spZ));
   const rows = zTop - zBottom + 1;
   const out = new Int16Array(n * rows);
+  const solidMetal = Math.max(6000, a.metal * 1.8);
+  const isMetal = new Uint8Array(n * rows);
+  /** For metal pixels: how far (mm) from the slab's middle the metal was found, so a click lands on it. */
+  const metalDepth = new Int8Array(n * rows);
   const dX = g.step[0];
   const dY = g.step[1];
   let lastPause = performance.now();
@@ -815,6 +845,32 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       }
       out[row + i] = Math.round(acc);
     }
+    // Metal outside the slab shows through, as it does on a panoramic radiograph, so implants
+    // that angle away from the arch (zygomatic, pterygoid) are seen along their whole length.
+    const level = Math.min(a.levels - 1, Math.max(0, Math.round(((z + 0.5) * spZ - a.levelStartMm) / a.levelStepMm)));
+    if (a.metalAt[level]) {
+      for (let i = 0; i < n; i++) {
+        // Inside the slab the bar is higher: enamel there can read as high as light metal on some
+        // scanners, and must not be painted over. Solid implants clear the higher bar easily.
+        const inside = half[i] + 1;
+        let found = false;
+        let foundAt = 0;
+        for (let t = METAL_INWARD_MM; t <= METAL_OUTWARD_MM && !found; t += METAL_STEP_MM) {
+          const x = Math.floor((midX[i] + t * a.normalX[i]) / spX);
+          const y = Math.floor((midY[i] + t * a.normalY[i]) / spY);
+          if (x < 0 || y < 0 || x >= nX || y >= nY) continue;
+          found = d[sliceBase + x * dX + y * dY] > (t > -inside && t < inside ? solidMetal : a.metal);
+          foundAt = t;
+        }
+        const brightest = found ? a.metal + 1 : a.metal;
+        if (brightest > a.metal) {
+          // Shown as one bright level: how far above the threshold it reads carries no meaning.
+          out[row + i] = Math.max(out[row + i], Math.round(a.metal + 800));
+          isMetal[row + i] = 1;
+          metalDepth[row + i] = Math.round(foundAt);
+        }
+      }
+    }
     if (performance.now() - lastPause > 40) {
       onProgress((zTop - z) / rows);
       await new Promise((resolve) => setTimeout(resolve));
@@ -827,16 +883,15 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   // Window: from a little below the typical value (soft tissue) up to dense enamel, letting metal
   // and the brightest crowns saturate so that bone sits in the mid greys.
   const sample: number[] = [];
-  for (let i = 0; i < out.length; i += Math.max(1, Math.floor(out.length / 200_000))) sample.push(out[i]);
+  for (let i = 0; i < out.length; i += Math.max(1, Math.floor(out.length / 200_000))) {
+    // Metal would drag the window up and leave the anatomy dark.
+    if (!isMetal[i]) sample.push(out[i]);
+  }
   sample.sort((p, q) => p - q);
   const low = sample[Math.floor(sample.length * 0.25)];
   const high = sample[Math.floor(sample.length * 0.992)];
   const width = Math.max(1, high - low);
 
-  const position = (col: number, zMm: number): [number, number] => {
-    const i = Math.min(n - 1, Math.max(0, Math.floor(col)));
-    return centre(i, zMm);
-  };
   /** Canonical index along an axis to the volume's own index. */
   const toVolume = (axis: 0 | 1 | 2, c: number) => (g.neg[axis] ? g.n[axis] - 1 - c : c);
 
@@ -849,8 +904,15 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     window: [Math.round(low + width / 2), width],
     slab,
     toVoxel(col, row) {
-      const z = Math.min(zTop, Math.max(zBottom, zTop - Math.floor(row)));
-      const [px, py] = position(col, (z + 0.5) * spZ);
+      const r = Math.min(rows - 1, Math.max(0, Math.floor(row)));
+      const i = Math.min(n - 1, Math.max(0, Math.floor(col)));
+      const z = zTop - r;
+      let [px, py] = centre(i, (z + 0.5) * spZ);
+      if (isMetal[r * n + i]) {
+        // Metal drawn from outside the slab: go to the metal itself, not the slab behind it.
+        px += metalDepth[r * n + i] * a.normalX[i];
+        py += metalDepth[r * n + i] * a.normalY[i];
+      }
       const voxel: Vec3 = [0, 0, 0];
       voxel[g.axes[0]] = toVolume(0, Math.min(nX - 1, Math.max(0, Math.floor(px / spX))));
       voxel[g.axes[1]] = toVolume(1, Math.min(nY - 1, Math.max(0, Math.floor(py / spY))));
