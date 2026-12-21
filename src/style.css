@@ -290,6 +290,67 @@ kbd {
   background: var(--line);
 }
 
+.marks-list {
+  max-height: min(50vh, 360px);
+  overflow: auto;
+}
+
+.mark {
+  display: flex;
+  align-items: stretch;
+  border-radius: 6px;
+}
+
+.mark:hover,
+.mark.is-selected {
+  background: var(--raised-hover);
+}
+
+.mark button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.mark-go {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 8px auto;
+  column-gap: 8px;
+  align-items: center;
+  min-height: var(--control);
+  padding: 5px 4px 5px 8px;
+  text-align: left;
+}
+
+.mark-go::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--plane);
+}
+
+.mark-where {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mark-value {
+  grid-column: 2;
+  font-variant-numeric: tabular-nums;
+}
+
+.mark-del {
+  width: var(--control);
+  color: var(--muted);
+}
+
+.mark-del:hover {
+  color: var(--danger);
+}
+
 .menu-details {
   padding: 0 8px 6px;
   color: var(--muted);
@@ -350,6 +411,15 @@ kbd {
 
 .rail-spacer {
   flex: 1;
+}
+
+.rail-sep {
+  flex: none;
+  align-self: stretch;
+  min-width: 1px;
+  min-height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
 }
 
 .rail-btn {
@@ -489,6 +559,7 @@ kbd {
 .panes[data-tool='window'] .pane { cursor: default; }
 .panes[data-tool='pan'] .pane { cursor: grab; }
 .panes[data-tool='zoom'] .pane { cursor: zoom-in; }
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi']) .pane { cursor: crosshair; }
 
 .pane > * {
   position: absolute;
@@ -885,8 +956,14 @@ kbd {
     display: none;
   }
 
+  /* More tools than fit: the bar scrolls sideways. */
   .rail-tools {
-    flex: 5;
+    flex: none;
+  }
+
+  .rail-btn {
+    flex: none;
+    min-width: 62px;
   }
 
   .info-study,

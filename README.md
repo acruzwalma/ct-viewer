@@ -13,6 +13,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   dragged one plane at a time.
 - Tools: crosshair, scroll, contrast, pan, zoom. Zoom is linked across views unless switched off.
 - One-click brightness presets, with the values shown beside the pointer while adjusting.
+- Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
+  Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
+  to or copy as text.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
@@ -35,6 +38,7 @@ npm run dev
 | `src/volume.ts` | The voxel block, patient-space geometry (mm, DICOM LPS), slice extraction |
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
+| `src/viewer/measure.ts` | Distance, angle and region measurements: maths, drawing, editing |
 | `src/recent.ts` | Remembers the last opened folder (file-system handle in IndexedDB) |
 | `src/main.ts` | Page wiring: toolbar, menus, progress, messages, shortcuts |
 
@@ -42,6 +46,7 @@ npm run dev
 
 - Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
 - One file per slice; single-file multi-frame scans are not read yet.
-- Views are the three standard planes; oblique slicing, measurements, 3D rendering and
-  intraoral scan overlay are planned.
+- Views are the three standard planes; oblique slicing, 3D rendering and intraoral scan
+  overlay are planned.
+- Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.

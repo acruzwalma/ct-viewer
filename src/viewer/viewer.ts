@@ -5,15 +5,17 @@ import {
   extractSlice, fullBounds, panePlanes, voxelToPatient, voxelValue,
   type Bounds, type PaneKind, type PanePlane, type Vec3, type Volume,
 } from '../volume';
+import { Measurements, type MeasureKind, type MeasureSummary, type PaneView } from './measure';
 import { SliceRenderer, type PaneDraw } from './renderer';
 
-export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom';
+export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | MeasureKind;
 export type Layout = 'focus' | 'row';
 
 export interface ViewerEvents {
   onWindow(center: number, width: number): void;
   onTool(tool: Tool): void;
   onLayout(layout: Layout): void;
+  onMeasurements(list: MeasureSummary[]): void;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -59,7 +61,9 @@ interface Pane {
 }
 
 /** A tool, one crosshair line being dragged, or a touch long-press reading values. */
-type DragMode = Tool | 'lineU' | 'lineV' | 'probe';
+type DragMode = Tool | 'lineU' | 'lineV' | 'probe' | 'measure';
+
+const MEASURE_TOOLS: Record<string, MeasureKind> = { ruler: 'ruler', angle: 'angle', roi: 'roi' };
 
 interface Drag {
   pane: Pane;
@@ -117,6 +121,13 @@ export class Viewer {
   private pinch: { pane: Pane; dist: number; mx: number; my: number } | null = null;
   private hover: { pane: Pane; x: number; y: number } | null = null;
   private pressTimer: number | null = null;
+  private marks = new Measurements(
+    () => this.vol,
+    () => {
+      this.events.onMeasurements(this.marks.summary());
+      this.invalidate();
+    },
+  );
 
   constructor(private stage: HTMLElement, private events: ViewerEvents) {
     this.glCanvas = el('canvas', 'layer', stage);
@@ -179,6 +190,7 @@ export class Viewer {
 
   setVolume(vol: Volume, window: [number, number]): void {
     this.vol = vol;
+    this.marks.clear();
     this.box = fullBounds(vol);
     cancelAnimationFrame(this.boxAnim);
     const planes = panePlanes(vol);
@@ -236,6 +248,7 @@ export class Viewer {
   }
 
   setTool(tool: Tool): void {
+    if (tool !== this.tool) this.marks.cancel();
     this.tool = tool;
     this.grid.dataset.tool = tool;
     this.events.onTool(tool);
@@ -316,6 +329,76 @@ export class Viewer {
       zoom: this.panes.map((p) => +p.zoom.toFixed(3)),
       box: this.box,
     };
+  }
+
+  // ---- measurements ---------------------------------------------------------------------
+
+  /** One view as the measurement layer sees it: its slice and voxel/screen conversions. */
+  private view(p: Pane): PaneView {
+    const pl = p.plane!;
+    const { dims, spacing } = this.vol!;
+    return {
+      kind: p.kind,
+      plane: pl,
+      slice: this.cross[pl.w],
+      width: p.rect.w,
+      height: p.rect.h,
+      toScreen: (fu, fv) =>
+        this.toScreen(p, (pl.flipU ? dims[pl.u] - fu : fu) * spacing[pl.u], (pl.flipV ? dims[pl.v] - fv : fv) * spacing[pl.v]),
+      toVoxel: (x, y) => {
+        const [U, V] = this.toDisplay(p, x, y);
+        return this.toVoxel(p, U, V);
+      },
+    };
+  }
+
+  measurements(): MeasureSummary[] {
+    return this.marks.summary();
+  }
+
+  removeMeasurement(id: number): void {
+    this.marks.remove(id);
+  }
+
+  /** Deletes the selected measurement. Returns false when nothing was selected. */
+  removeSelectedMeasurement(): boolean {
+    if (this.marks.selected === null) return false;
+    this.marks.remove(this.marks.selected);
+    return true;
+  }
+
+  clearMeasurements(): void {
+    this.marks.clear();
+  }
+
+  /** Abandons a half-drawn angle and clears the selection. */
+  cancelMeasurement(): void {
+    this.marks.cancel();
+    if (this.marks.selected !== null) {
+      this.marks.selected = null;
+      this.events.onMeasurements(this.marks.summary());
+      this.invalidate();
+    }
+  }
+
+  /** Brings all three views to a measurement: its slice, with the crosshair at its centre. */
+  showMeasurement(id: number): void {
+    const m = this.marks.get(id);
+    if (!m || !this.vol) return;
+    const centre: Vec3 = [0, 0, 0];
+    for (const pt of m.points) for (let a = 0; a < 3; a++) centre[a] += pt[a] / m.points.length;
+    const next = centre.map((c) => Math.floor(c)) as Vec3;
+    next[m.w] = m.slice;
+    this.marks.selected = id;
+    this.moveCross(next);
+    this.events.onMeasurements(this.marks.summary());
+  }
+
+  /** Adds a measurement from voxel coordinates in a named view; used by automated checks. */
+  addMeasurement(kind: MeasureKind, pane: PaneKind, points: Vec3[]): MeasureSummary {
+    const p = this.panes.find((x) => x.kind === pane)!;
+    const m = this.marks.add(kind, this.view(p), points);
+    return this.marks.summary().find((s) => s.id === m.id)!;
   }
 
   // ---- layout ---------------------------------------------------------------------------
@@ -536,6 +619,7 @@ export class Viewer {
 
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
+        if (this.drag?.mode === 'measure') this.marks.pointerUp(this.view(this.drag.pane));
         this.drag = null;
         this.pinch = { pane: p, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
         return;
@@ -549,16 +633,28 @@ export class Viewer {
       else if (ev.shiftKey) mode = 'pan';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
       else {
-        // Grabbing a crosshair line moves just that plane, whatever tool is selected.
-        const line = this.lineAt(p, x, y, touch ? 12 : 6);
-        if (line === 'u') mode = 'lineU';
-        else if (line === 'v') mode = 'lineV';
-        else if (line === 'both') mode = 'crosshair';
+        const reach = touch ? 12 : 6;
+        const measuring = MEASURE_TOOLS[this.tool] ?? null;
+        // Measurements come first: their handles can be grabbed with any tool selected.
+        const taken = this.marks.pointerDown(this.view(p), x, y, measuring, reach);
+        if (taken === 'done') {
+          this.drag = null;
+          ev.preventDefault();
+          return;
+        }
+        if (taken === 'drag') mode = 'measure';
+        else if (!measuring) {
+          // Grabbing a crosshair line moves just that plane.
+          const line = this.lineAt(p, x, y, reach);
+          if (line === 'u') mode = 'lineU';
+          else if (line === 'v') mode = 'lineV';
+          else if (line === 'both') mode = 'crosshair';
+        }
       }
       this.drag = { pane: p, mode, pointerId: ev.pointerId, x, y, acc: 0, ax: x, ay: y, moved: 0 };
       if (mode === 'crosshair') this.crossTo(p, x, y);
 
-      if (touch) {
+      if (touch && mode !== 'measure') {
         // Holding a finger still reads out the value under it, as hovering does with a mouse.
         this.pressTimer = window.setTimeout(() => {
           const d = this.drag;
@@ -618,6 +714,9 @@ export class Viewer {
             this.hover = { pane: p, x, y };
             this.invalidate();
             break;
+          case 'measure':
+            this.marks.pointerMove(this.view(p), x, y);
+            break;
           case 'scroll': {
             d.acc += dy;
             const steps = Math.trunc(d.acc / 3);
@@ -648,8 +747,10 @@ export class Viewer {
       if (ev.pointerType !== 'touch') {
         this.setActive(p);
         this.hover = { pane: p, x, y };
-        const line = this.onControl(ev) ? null : this.lineAt(p, x, y, 6);
-        e.style.cursor = line === 'u' ? 'ew-resize' : line === 'v' ? 'ns-resize' : line === 'both' ? 'move' : '';
+        const over = this.onControl(ev);
+        const onMeasure = over ? null : this.marks.hover(this.view(p), x, y, 6);
+        const line = over || onMeasure || MEASURE_TOOLS[this.tool] ? null : this.lineAt(p, x, y, 6);
+        e.style.cursor = onMeasure ?? (line === 'u' ? 'ew-resize' : line === 'v' ? 'ns-resize' : line === 'both' ? 'move' : '');
         this.invalidate();
       }
     });
@@ -659,6 +760,7 @@ export class Viewer {
       if (this.pointers.size < 2) this.pinch = null;
       this.clearPress();
       if (this.drag?.mode === 'probe') this.hover = null;
+      if (this.drag?.mode === 'measure') this.marks.pointerUp(this.view(this.drag.pane));
       // After a pinch, the finger left on the glass should not start dragging the tool.
       this.drag = null;
       this.tag.hidden = true;
@@ -868,6 +970,8 @@ export class Viewer {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
+
+    this.marks.draw(ctx, this.view(p));
 
     // A ring around the point being read out by a touch long-press, visible past the fingertip.
     if (this.drag?.mode === 'probe' && this.hover?.pane === p) {

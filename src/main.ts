@@ -6,6 +6,7 @@ import type { SliceHeader } from './dicom/parse';
 import { allowRead, canPickHandles, filesFromHandle, forgetScan, lastScan, pickFolderHandle, rememberScan, type ScanHandle } from './recent';
 import { contentBounds, type Volume } from './volume';
 import { autoWindow, buildPresets, type Preset } from './viewer/presets';
+import type { MeasureSummary } from './viewer/measure';
 import { Viewer, type Layout, type Tool } from './viewer/viewer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,6 +95,7 @@ try {
     onLayout(layout) {
       for (const b of layoutButtons) b.setAttribute('aria-checked', String(b.dataset.layout === layout));
     },
+    onMeasurements: listMeasurements,
   });
   viewer.setTool('crosshair');
   viewer.setLayout(recall('ctv.layout') === 'row' ? 'row' : 'focus');
@@ -279,10 +281,68 @@ function updateInfo(): void {
     .join('\n');
 }
 
+// ---- measurements list ------------------------------------------------------------------
+
+const PLANE_NAMES = { axial: 'Axial', coronal: 'Coronal', sagittal: 'Sagittal' } as const;
+const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419' } as const;
+const KIND_NAMES = { ruler: 'Distance', angle: 'Angle', roi: 'Region' } as const;
+let measurements: MeasureSummary[] = [];
+
+let listed = '';
+
+function listMeasurements(list: MeasureSummary[]): void {
+  // This fires on every pointer move while a measurement is dragged; only rebuild on real change.
+  const key = JSON.stringify(list);
+  if (key === listed) return;
+  listed = key;
+  measurements = list;
+  const wrap = $('marks-wrap');
+  wrap.hidden = list.length === 0;
+  if (list.length === 0) $('marks-menu').hidden = true;
+  $('marks-count').textContent = String(list.length);
+  $('marks-list').replaceChildren(
+    ...list.map((m) => {
+      const row = document.createElement('div');
+      row.className = `mark${m.selected ? ' is-selected' : ''}`;
+      row.style.setProperty('--plane', PLANE_COLORS[m.plane]);
+      const go = document.createElement('button');
+      go.className = 'mark-go';
+      go.title = 'Show this measurement';
+      const where = document.createElement('span');
+      where.className = 'mark-where';
+      where.textContent = `${KIND_NAMES[m.kind]} · ${PLANE_NAMES[m.plane]} ${m.slice + 1}`;
+      const value = document.createElement('span');
+      value.className = 'mark-value';
+      value.textContent = m.text;
+      go.append(where, value);
+      go.addEventListener('click', () => viewer?.showMeasurement(m.id));
+      const del = document.createElement('button');
+      del.className = 'mark-del';
+      del.textContent = '✕';
+      del.title = 'Delete this measurement';
+      del.setAttribute('aria-label', del.title);
+      del.addEventListener('click', () => viewer?.removeMeasurement(m.id));
+      row.append(go, del);
+      return row;
+    }),
+  );
+}
+
+function copyMeasurements(): void {
+  const text = measurements
+    .map((m) => `${KIND_NAMES[m.kind]}\t${PLANE_NAMES[m.plane]} ${m.slice + 1}\t${m.text}`)
+    .join('\n');
+  navigator.clipboard.writeText(text).then(
+    () => notify(`Copied ${measurements.length} measurement${measurements.length === 1 ? '' : 's'}.`),
+    () => notify('Copying is not available here.'),
+  );
+}
+
 // ---- menus ------------------------------------------------------------------------------
 
 const menus: { button: HTMLElement; menu: HTMLElement }[] = [
   { button: $('open'), menu: $('open-menu') },
+  { button: $('marks'), menu: $('marks-menu') },
   { button: $('view'), menu: $('view-menu') },
 ];
 
@@ -332,7 +392,14 @@ function setLayout(layout: Layout): void {
 }
 
 for (const b of layoutButtons) b.addEventListener('click', () => setLayout(b.dataset.layout as Layout));
-for (const b of toolButtons) b.addEventListener('click', () => viewer?.setTool(b.dataset.tool as Tool));
+for (const b of toolButtons) {
+  b.addEventListener('click', (e) => {
+    viewer?.setTool(b.dataset.tool as Tool);
+    // After a mouse click, drop focus so a later keyboard shortcut does not leave a focus ring on
+    // a tool that is no longer the selected one.
+    if (e.detail > 0) b.blur();
+  });
+}
 
 function toggleFullscreen(): void {
   const done = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -400,6 +467,8 @@ const actions: Record<string, () => void> = {
   files: chooseFiles,
   reopen: () => void reopen(),
   reset: () => viewer?.reset(),
+  'copy-marks': copyMeasurements,
+  'clear-marks': () => viewer?.clearMeasurements(),
 };
 for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.menu [data-act]'))) {
   b.addEventListener('click', () => {
@@ -429,17 +498,21 @@ void lastScan().then(offerReopen);
 // ---- keyboard ---------------------------------------------------------------------------
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeMenus();
+  if (e.key === 'Escape') {
+    closeMenus();
+    viewer?.cancelMeasurement();
+  }
   if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
   const target = e.target as HTMLElement;
   if (target.tagName === 'SELECT' || target.tagName === 'INPUT') return;
-  const tools: Record<string, Tool> = { c: 'crosshair', s: 'scroll', w: 'window', p: 'pan', z: 'zoom' };
+  const tools: Record<string, Tool> = { c: 'crosshair', s: 'scroll', w: 'window', p: 'pan', z: 'zoom', d: 'ruler', a: 'angle', e: 'roi' };
   const flips: Record<string, SwitchId> = { x: 'lines', m: 'smooth', i: 'invert', k: 'link', h: 'privacy' };
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   let handled = true;
   if (tools[key]) viewer?.setTool(tools[key]);
   else if (flips[key]) setSwitch(flips[key], !switches[flips[key]]);
   else if (key >= '1' && key <= '9') applyPreset(Number(key) - 1);
+  else if (key === 'Delete' || key === 'Backspace') handled = viewer?.removeSelectedMeasurement() ?? false;
   else if (key === 'ArrowDown') viewer?.scrollActive(1);
   else if (key === 'ArrowUp') viewer?.scrollActive(-1);
   else if (key === 'PageDown') viewer?.scrollActive(10);
