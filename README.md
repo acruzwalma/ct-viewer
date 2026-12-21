@@ -15,8 +15,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - One-click brightness presets, with the values shown beside the pointer while adjusting.
 - One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
   curved slab that follows the bone at every height from the chin to the condyles. Click a
-  point on it to bring every view there. Metal outside the slab shows through, so implants
-  that angle away from the arch (zygomatic, pterygoid) are seen along their whole length.
+  point on it to bring every view there.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
@@ -57,8 +56,8 @@ npm run dev
 - Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
 - One file per slice; single-file multi-frame scans are not read yet.
 - Slice views are the three standard planes only.
-- The panoramic has been checked on three real scans from two machines: dentate, edentulous,
-  and one with zygomatic and pterygoid implants. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
+- The panoramic has been checked on two real scans, one dentate and one edentulous, from the
+  same machine. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 
