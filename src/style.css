@@ -523,9 +523,69 @@ kbd {
 }
 
 .layout-max,
-.layout-panomax {
+.layout-panomax,
+.layout-threemax {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+
+/* 3D on the left, the three slice views stacked beside it. */
+.three-pane {
+  display: none;
+  cursor: grab;
+}
+
+.layout-three {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.layout-three .three-pane {
+  display: block;
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+
+.layout-three .pane:not(.three-pane) {
+  grid-column: 2;
+}
+
+.portrait .layout-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr);
+}
+
+.portrait .layout-three .three-pane {
+  grid-column: 1 / span 3;
+  grid-row: 1;
+}
+
+.portrait .layout-three .pane:not(.three-pane) {
+  grid-column: auto;
+  grid-row: 2;
+}
+
+.layout-threemax .pane:not(.three-pane) {
+  display: none;
+}
+
+.layout-threemax .three-pane {
+  display: block;
+}
+
+/* Viewpoint buttons along the bottom of the 3D view. */
+.pane > .pane-views {
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.pane-views .pane-btn {
+  font-size: 11px;
+  font-weight: 600;
+  text-shadow: none;
 }
 
 /* Panoramic across the top, the three slice views in a row beneath it. */

@@ -99,6 +99,9 @@ try {
     onPanoramic(on) {
       $('pano').setAttribute('aria-pressed', String(on));
     },
+    on3D(on) {
+      $('three').setAttribute('aria-pressed', String(on));
+    },
   });
   viewer.setTool('crosshair');
   viewer.setLayout(recall('ctv.layout') === 'row' ? 'row' : 'focus');
@@ -445,6 +448,28 @@ async function togglePanoramic(): Promise<void> {
 
 $('pano').addEventListener('click', () => void togglePanoramic());
 
+async function toggle3D(): Promise<void> {
+  if (!viewer || !volume || panoBusy) return;
+  if (!progress.hidden) {
+    notify('The 3D view can be built once the scan has finished loading.');
+    return;
+  }
+  panoBusy = true;
+  try {
+    await viewer.show3D(!viewer.is3D(), (fraction) => {
+      if (fraction === null) setProgress(null);
+      else setProgress(`Preparing 3D  ${Math.round(fraction * 100)}%`, fraction);
+    });
+  } catch (e) {
+    setProgress(null);
+    notify(e instanceof Error ? e.message : String(e));
+  } finally {
+    panoBusy = false;
+  }
+}
+
+$('three').addEventListener('click', () => void toggle3D());
+
 // ---- choosing what to open --------------------------------------------------------------
 
 let remembered: ScanHandle | null = null;
@@ -548,6 +573,7 @@ window.addEventListener('keydown', (e) => {
   else if (key === 'PageUp') viewer?.scrollActive(-10);
   else if (key === 'l') setLayout(viewer?.getLayout() === 'row' ? 'focus' : 'row');
   else if (key === 'n') void togglePanoramic();
+  else if (key === 't') void toggle3D();
   else if (key === 'r') viewer?.reset();
   else if (key === 'f') toggleFullscreen();
   else if (key === 'o') void chooseFolder();

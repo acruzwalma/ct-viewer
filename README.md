@@ -16,6 +16,8 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
   curved slab that follows the bone at every height from the chin to the condyles. Click a
   point on it to bring every view there.
+- 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
+  X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text.
@@ -41,6 +43,8 @@ npm run dev
 | `src/volume.ts` | The voxel block, patient-space geometry (mm, DICOM LPS), slice extraction |
 | `src/pano.ts` | Arch detection and panoramic reconstruction |
 | `src/viewer/panoPane.ts` | The panoramic view: zoom, pan, brightness, link to the slice views |
+| `src/viewer/volume3d.ts` | The reduced GPU copy of the scan and the ray-casting shader |
+| `src/viewer/pane3d.ts` | The 3D view: camera, styles, picking a point on the model |
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements: maths, drawing, editing |
@@ -59,7 +63,7 @@ npm run dev
 
 ## Planned
 
-- 3D rendering of the scan
+- 3D: cutting planes, and measuring on the model
 - Oblique slicing and cross-sections along the arch
 - Intraoral scan overlay
 - Comparing scans of the same patient at different times, aligned and overlaid to show change

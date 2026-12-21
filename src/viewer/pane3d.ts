@@ -1,0 +1,447 @@
+// The 3D view: an orbiting camera around the ray-cast scan, style presets, and the link to
+// the slice views (click the model to bring every slice view to that point).
+
+import type { Vec3 } from '../volume';
+import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
+
+export interface Host3D {
+  tool(): string;
+  /** The slice crosshair as a position in the block's millimetre space. */
+  crosshairMm(): Vec3;
+  /** Moves the slice crosshair to a position in the block's millimetre space. */
+  navigateMm(positionMm: Vec3): void;
+  invalidate(): void;
+  tag(x: number, y: number, text: string | null): void;
+  toggleMaximise(): void;
+}
+
+export type Style3D = 'bone' | 'skin' | 'dense' | 'xray';
+
+const COLOR = '#74c0fc';
+const FOV = (28 * Math.PI) / 180;
+const TAN_HALF = Math.tan(FOV / 2);
+const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
+const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>';
+
+/** Named viewpoints: [label, what it shows, yaw, pitch] with the camera on that side of the patient. */
+const VIEWPOINTS: [string, string, number, number][] = [
+  ['A', 'From the front', 0, 0],
+  ['R', 'From the patient’s right', -90, 0],
+  ['L', 'From the patient’s left', 90, 0],
+  ['P', 'From behind', 180, 0],
+  ['S', 'From above', 0, 89],
+  ['I', 'From below', 0, -89],
+];
+
+type Mode = 'rotate' | 'pan' | 'zoom' | 'level';
+
+const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+const unit = (a: Vec3): Vec3 => scale(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1));
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+function child<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent: HTMLElement): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  parent.appendChild(e);
+  return e;
+}
+
+export class Pane3D {
+  readonly el: HTMLElement;
+  rect = { x: 0, y: 0, w: 0, h: 0 };
+  private title: HTMLElement;
+  private styleSelect: HTMLSelectElement;
+  private volume: Volume3D | null = null;
+  /** Unit directions of the block's i, j, k axes in patient space (left, posterior, superior). */
+  private axes: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  private style: Style3D = 'bone';
+  /** The user's adjustment to the style's level, in texture units. */
+  private shift = 0;
+  private yaw = 0;
+  private pitch = 0;
+  private distance = 500;
+  private home = 500;
+  /** Where the camera looks, as an offset (mm, patient space) from the middle of the block. */
+  private target: Vec3 = [0, 0, 0];
+  private stale = true;
+  private moving = false;
+  private settle: number | null = null;
+  private drawn = { w: 0, h: 0 };
+  private pointers = new Map<number, { x: number; y: number }>();
+  private drag: { mode: Mode; x: number; y: number; travelled: number } | null = null;
+  private pinch: { dist: number; mx: number; my: number } | null = null;
+
+  constructor(grid: HTMLElement, private renderer: VolumeRenderer, private host: Host3D) {
+    const e = (this.el = child('div', 'pane three-pane', grid));
+    e.style.setProperty('--plane', COLOR);
+    this.title = child('div', 'pane-title', child('div', 'pane-head', e));
+
+    const tools = child('div', 'pane-tools', e);
+    this.styleSelect = child('select', 'pane-select', tools);
+    this.styleSelect.title = 'What to show';
+    for (const [value, label] of [['bone', 'Bone'], ['skin', 'Skin'], ['dense', 'Teeth and metal'], ['xray', 'X-ray']]) {
+      const o = child('option', '', this.styleSelect);
+      o.value = value;
+      o.textContent = label;
+    }
+    this.styleSelect.addEventListener('change', () => {
+      this.style = this.styleSelect.value as Style3D;
+      this.shift = 0;
+      this.changed();
+    });
+    const reset = child('button', 'pane-btn', tools);
+    reset.innerHTML = ICON_RESET;
+    reset.title = 'Reset the 3D view';
+    reset.setAttribute('aria-label', reset.title);
+    reset.addEventListener('click', () => this.reset());
+    const enlarge = child('button', 'pane-btn', tools);
+    enlarge.innerHTML = ICON_EXPAND;
+    enlarge.title = 'Show only the 3D view, or go back';
+    enlarge.setAttribute('aria-label', enlarge.title);
+    enlarge.addEventListener('click', () => this.host.toggleMaximise());
+
+    const views = child('div', 'pane-views', e);
+    for (const [label, hint, yaw, pitch] of VIEWPOINTS) {
+      const b = child('button', 'pane-btn', views);
+      b.textContent = label;
+      b.title = hint;
+      b.setAttribute('aria-label', hint);
+      b.addEventListener('click', () => {
+        this.yaw = yaw;
+        this.pitch = pitch;
+        this.target = [0, 0, 0];
+        this.changed();
+      });
+    }
+    this.bind();
+  }
+
+  setVolume(volume: Volume3D | null, axes: [Vec3, Vec3, Vec3]): void {
+    this.volume = volume;
+    this.axes = axes;
+    this.renderer.setVolume(volume);
+    if (volume) {
+      const radius = Math.hypot(...volume.sizeMm) / 2;
+      this.home = (radius / Math.sin(FOV / 2)) * 0.82;
+      this.reset();
+    }
+  }
+
+  /** Call after the GPU context was lost and rebuilt. */
+  restored(): void {
+    this.stale = true;
+  }
+
+  reset(): void {
+    this.yaw = 20;
+    this.pitch = 8;
+    this.distance = this.home;
+    this.target = [0, 0, 0];
+    this.shift = 0;
+    this.changed();
+  }
+
+  // ---- camera ---------------------------------------------------------------------------
+
+  /** Patient-space vector expressed along the block's own axes. */
+  private toBlock(v: Vec3): Vec3 {
+    return [dot(v, this.axes[0]), dot(v, this.axes[1]), dot(v, this.axes[2])];
+  }
+
+  /** Camera position and unit axes in the block's millimetre space. */
+  private camera(): { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3 } {
+    const y = (this.yaw * Math.PI) / 180;
+    const p = (this.pitch * Math.PI) / 180;
+    // Yaw 0 puts the camera in front of the face (patient anterior is -y), looking back at it.
+    const out: Vec3 = [Math.sin(y) * Math.cos(p), -Math.cos(y) * Math.cos(p), Math.sin(p)];
+    const forward = scale(out, -1);
+    const right = unit(cross(forward, [0, 0, 1]));
+    const up = cross(right, forward);
+    const centre = scale(this.volume!.sizeMm, 0.5);
+    const eye = add(centre, this.toBlock(add(this.target, out, this.distance)));
+    return { eye, right: this.toBlock(right), up: this.toBlock(up), forward: this.toBlock(forward) };
+  }
+
+  /** The style's opacity ramp, colour and mode, with the user's level adjustment applied. */
+  private look(): Pick<View3D, 'lo' | 'hi' | 'color' | 'mode'> {
+    const l = this.volume!.levels;
+    const s = this.shift;
+    switch (this.style) {
+      case 'skin':
+        return { lo: l.skin - 0.02 + s, hi: l.skin + 0.03 + s, color: [0.87, 0.72, 0.63], mode: 0 };
+      case 'dense': {
+        // Just under the densest half percent of tissue: enamel, metal and the thickest cortex.
+        const lo = l.dense - 0.04 + s;
+        return { lo, hi: lo + 0.06, color: [0.95, 0.95, 0.92], mode: 0 };
+      }
+      case 'xray':
+        // Brightest-value projection: start a little under bone so soft tissue stays dark.
+        return { lo: l.bone - 0.1 + s, hi: 0.98 + s, color: [1, 1, 1], mode: 1 };
+      default:
+        return { lo: l.bone - 0.02 + s, hi: l.bone + 0.05 + s, color: [0.93, 0.89, 0.8], mode: 0 };
+    }
+  }
+
+  /** The ray through a point of the view (CSS pixels), in the block's millimetre space. */
+  private ray(x: number, y: number): { origin: Vec3; dir: Vec3 } {
+    const c = this.camera();
+    const nx = (x / this.rect.w) * 2 - 1;
+    const ny = 1 - (y / this.rect.h) * 2;
+    const aspect = this.rect.w / this.rect.h;
+    return { origin: c.eye, dir: unit(add(add(c.forward, c.right, nx * TAN_HALF * aspect), c.up, ny * TAN_HALF)) };
+  }
+
+  /** First point along a ray where the scan reaches the level being shown, or null. */
+  private pick(x: number, y: number): Vec3 | null {
+    const v = this.volume!;
+    const { origin, dir } = this.ray(x, y);
+    const look = this.look();
+    const level = ((look.lo + look.hi) / 2) * 255;
+    let near = 0;
+    let far = Infinity;
+    for (let a = 0; a < 3; a++) {
+      const t0 = (0 - origin[a]) / dir[a];
+      const t1 = (v.sizeMm[a] - origin[a]) / dir[a];
+      near = Math.max(near, Math.min(t0, t1));
+      far = Math.min(far, Math.max(t0, t1));
+    }
+    const step = Math.min(...v.voxelMm) * 0.5;
+    const [ni, nj, nk] = v.dims;
+    let best = -1;
+    let bestAt: Vec3 | null = null;
+    for (let t = near; t < far; t += step) {
+      const p = add(origin, dir, t);
+      const i = Math.floor(p[0] / v.voxelMm[0]);
+      const j = Math.floor(p[1] / v.voxelMm[1]);
+      const k = Math.floor(p[2] / v.voxelMm[2]);
+      if (i < 0 || j < 0 || k < 0 || i >= ni || j >= nj || k >= nk) continue;
+      const value = v.data[i + ni * (j + nj * k)];
+      if (look.mode === 0) {
+        if (value >= level) return p;
+      } else if (value > best) {
+        // In the X-ray style the picture shows the brightest point on each ray.
+        best = value;
+        bestAt = p;
+      }
+    }
+    return look.mode === 1 && best >= look.lo * 255 ? bestAt : null;
+  }
+
+  // ---- input ----------------------------------------------------------------------------
+
+  private changed(): void {
+    this.stale = true;
+    this.host.invalidate();
+  }
+
+  /** Marks the view as in motion: it is drawn coarser until the movement stops. */
+  private nudge(): void {
+    this.moving = true;
+    this.stale = true;
+    if (this.settle !== null) clearTimeout(this.settle);
+    this.settle = window.setTimeout(() => {
+      this.settle = null;
+      this.moving = false;
+      this.changed();
+    }, 180);
+    this.host.invalidate();
+  }
+
+  private zoomBy(factor: number): void {
+    this.distance = clamp(this.distance / factor, this.home * 0.12, this.home * 3);
+    this.nudge();
+  }
+
+  private panBy(dx: number, dy: number): void {
+    // Move the target so the model follows the pointer at the depth of the target.
+    const mmPerPx = (2 * this.distance * TAN_HALF) / this.rect.h;
+    const y = (this.yaw * Math.PI) / 180;
+    const p = (this.pitch * Math.PI) / 180;
+    const forward: Vec3 = [-Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), -Math.sin(p)];
+    const right = unit(cross(forward, [0, 0, 1]));
+    const up = cross(right, forward);
+    this.target = add(add(this.target, right, -dx * mmPerPx), up, dy * mmPerPx);
+    this.nudge();
+  }
+
+  private local(e: { clientX: number; clientY: number }): [number, number] {
+    const r = this.el.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  private bind(): void {
+    const e = this.el;
+    const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views');
+
+    e.addEventListener('pointerdown', (ev) => {
+      if (!this.volume || onControl(ev)) return;
+      e.setPointerCapture(ev.pointerId);
+      const [x, y] = this.local(ev);
+      this.pointers.set(ev.pointerId, { x, y });
+      if (this.pointers.size === 2) {
+        const [a, b] = [...this.pointers.values()];
+        this.drag = null;
+        this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        return;
+      }
+      if (this.pointers.size > 2) return;
+      const tool = this.host.tool();
+      let mode: Mode = tool === 'pan' ? 'pan' : tool === 'zoom' ? 'zoom' : tool === 'window' ? 'level' : 'rotate';
+      if (ev.button === 1 || ev.shiftKey) mode = 'pan';
+      else if (ev.button === 2) mode = 'level';
+      else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
+      this.drag = { mode, x, y, travelled: 0 };
+      ev.preventDefault();
+    });
+
+    e.addEventListener('pointermove', (ev) => {
+      if (!this.volume) return;
+      const [x, y] = this.local(ev);
+      const known = this.pointers.get(ev.pointerId);
+      if (known) {
+        known.x = x;
+        known.y = y;
+      }
+      if (this.pinch && this.pointers.size >= 2) {
+        const [a, b] = [...this.pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        this.panBy(mx - this.pinch.mx, my - this.pinch.my);
+        if (this.pinch.dist > 0) this.zoomBy(dist / this.pinch.dist);
+        this.pinch = { dist, mx, my };
+        return;
+      }
+      const d = this.drag;
+      if (!d || !known) return;
+      const dx = x - d.x;
+      const dy = y - d.y;
+      d.x = x;
+      d.y = y;
+      d.travelled += Math.hypot(dx, dy);
+      if (d.mode === 'rotate') {
+        this.yaw -= dx * 0.4;
+        this.pitch = clamp(this.pitch + dy * 0.4, -89, 89);
+        this.nudge();
+      } else if (d.mode === 'pan') this.panBy(dx, dy);
+      else if (d.mode === 'zoom') this.zoomBy(Math.exp(-dy * 0.01));
+      else {
+        this.shift = clamp(this.shift + dy * 0.0012, -0.3, 0.5);
+        const look = this.look();
+        this.host.tag(this.rect.x + x, this.rect.y + y, `Level ${unitToValue((look.lo + look.hi) / 2)}`);
+        this.nudge();
+      }
+    });
+
+    const end = (ev: PointerEvent) => {
+      const d = this.drag;
+      this.pointers.delete(ev.pointerId);
+      if (this.pointers.size < 2) this.pinch = null;
+      this.drag = null;
+      this.host.tag(0, 0, null);
+      // A press without movement is a click on the model: take the slice views there.
+      if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
+        const hit = this.pick(d.x, d.y);
+        if (hit) this.host.navigateMm(hit);
+      }
+    };
+    e.addEventListener('pointerup', end);
+    e.addEventListener('pointercancel', end);
+
+    e.addEventListener(
+      'wheel',
+      (ev) => {
+        if (!this.volume) return;
+        ev.preventDefault();
+        const px = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 400 : ev.deltaY;
+        this.zoomBy(Math.exp(-clamp(px, -40, 40) * 0.01));
+      },
+      { passive: false },
+    );
+    e.addEventListener('dblclick', (ev) => {
+      if (this.volume && !onControl(ev)) this.host.toggleMaximise();
+    });
+    e.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  }
+
+  // ---- drawing --------------------------------------------------------------------------
+
+  /**
+   * Redraws the off-screen picture if the view changed, and returns the canvas rectangle
+   * (device pixels) to copy it into, or null when the view is hidden.
+   */
+  prepare(dpr: number): { x: number; y: number; w: number; h: number } | null {
+    const v = this.volume;
+    if (!v || this.rect.w < 2 || this.rect.h < 2) return null;
+    const x = Math.round(this.rect.x * dpr);
+    const y = Math.round(this.rect.y * dpr);
+    const w = Math.round((this.rect.x + this.rect.w) * dpr) - x;
+    const h = Math.round((this.rect.y + this.rect.h) * dpr) - y;
+    // While moving: half the pixels each way and longer steps. At rest: full detail.
+    const q = this.moving ? 0.5 : 1;
+    const rw = Math.max(1, Math.round(w * q));
+    const rh = Math.max(1, Math.round(h * q));
+    if (this.stale || rw !== this.drawn.w || rh !== this.drawn.h) {
+      const c = this.camera();
+      const aspect = rw / rh;
+      this.renderer.render(
+        {
+          eye: c.eye,
+          right: scale(c.right, TAN_HALF * aspect),
+          up: scale(c.up, TAN_HALF),
+          forward: c.forward,
+          ...this.look(),
+          stepMm: Math.min(...v.voxelMm) * (this.moving ? 1.4 : 0.6),
+        },
+        rw,
+        rh,
+      );
+      this.stale = false;
+      this.drawn = { w: rw, h: rh };
+    }
+    return { x, y, w, h };
+  }
+
+  /** Copies the picture to the canvas; call after the slice views have been drawn. */
+  blit(rect: { x: number; y: number; w: number; h: number }, canvasHeight: number): void {
+    this.renderer.blit(rect.x, rect.y, rect.w, rect.h, canvasHeight);
+  }
+
+  /** Title, and a marker where the slice crosshair sits in the 3D view. */
+  overlay(ctx: CanvasRenderingContext2D, dpr: number): void {
+    const title = this.volume ? '3D' : '3D  ·  preparing…';
+    if (this.title.textContent !== title) this.title.textContent = title;
+    if (!this.volume || this.rect.w < 2 || this.rect.h < 2) return;
+    const c = this.camera();
+    const rel = add(this.host.crosshairMm(), c.eye, -1);
+    const depth = dot(rel, c.forward);
+    if (depth <= 1) return;
+    const aspect = this.rect.w / this.rect.h;
+    const sx = ((dot(rel, c.right) / (depth * TAN_HALF * aspect) + 1) / 2) * this.rect.w;
+    const sy = ((1 - dot(rel, c.up) / (depth * TAN_HALF)) / 2) * this.rect.h;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, this.rect.x * dpr, this.rect.y * dpr);
+    ctx.beginPath();
+    ctx.rect(0, 0, this.rect.w, this.rect.h);
+    ctx.clip();
+    for (const [color, width] of [['rgba(0,0,0,0.6)', 3.5], [COLOR, 1.5]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+      ctx.moveTo(sx - 16, sy);
+      ctx.lineTo(sx - 7, sy);
+      ctx.moveTo(sx + 7, sy);
+      ctx.lineTo(sx + 16, sy);
+      ctx.moveTo(sx, sy - 16);
+      ctx.lineTo(sx, sy - 7);
+      ctx.moveTo(sx, sy + 7);
+      ctx.lineTo(sx, sy + 16);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

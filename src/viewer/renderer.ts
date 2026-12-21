@@ -182,6 +182,11 @@ export class SliceRenderer {
     gl.disable(gl.BLEND);
   }
 
+  /** The GPU context, shared with the 3D view so both draw into the one canvas. */
+  get context(): WebGL2RenderingContext {
+    return this.gl;
+  }
+
   upload(slot: number, slice: Slice): void {
     const gl = this.gl;
     let tex = this.textures[slot];

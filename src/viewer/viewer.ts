@@ -7,8 +7,10 @@ import {
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { Measurements, type MeasureKind, type MeasureSummary, type PaneView } from './measure';
+import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
+import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 
 export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | MeasureKind;
 export type Layout = 'focus' | 'row';
@@ -19,6 +21,7 @@ export interface ViewerEvents {
   onLayout(layout: Layout): void;
   onMeasurements(list: MeasureSummary[]): void;
   onPanoramic(on: boolean): void;
+  on3D(on: boolean): void;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -129,6 +132,11 @@ export class Viewer {
   private panoOn = false;
   private panoMax = false;
   private panoProgress: (fraction: number | null) => void = () => {};
+  private volumeRenderer!: VolumeRenderer;
+  private pane3d!: Pane3D;
+  private vol3d: Volume3D | null = null;
+  private threeOn = false;
+  private threeMax = false;
   private marks = new Measurements(
     () => this.vol,
     () => {
@@ -144,6 +152,8 @@ export class Viewer {
     this.renderer = new SliceRenderer(this.glCanvas);
     this.renderer.onRestore = () => {
       for (const p of this.panes) p.dirty = true;
+      this.volumeRenderer.init();
+      this.pane3d.restored();
       this.invalidate();
     };
     this.grid = el('div', 'panes', stage);
@@ -203,6 +213,25 @@ export class Viewer {
       },
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
     });
+    this.volumeRenderer = new VolumeRenderer(this.renderer.context);
+    this.pane3d = new Pane3D(this.grid, this.volumeRenderer, {
+      tool: () => this.tool,
+      crosshairMm: () => this.cross.map((c, a) => (c + 0.5) * this.vol!.spacing[a]) as Vec3,
+      navigateMm: (mm) => this.moveCross(mm.map((v, a) => Math.floor(v / this.vol!.spacing[a])) as Vec3),
+      invalidate: () => this.invalidate(),
+      tag: (x, y, text) => {
+        this.tag.hidden = text === null;
+        if (text === null) return;
+        this.tag.textContent = text;
+        this.tag.style.left = `${clamp(x + 16, 4, this.stage.clientWidth - 130)}px`;
+        this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
+      },
+      toggleMaximise: () => {
+        this.threeMax = !this.threeMax;
+        this.maximised = null;
+        this.applyLayout();
+      },
+    });
     this.applyLayout();
 
     new ResizeObserver(() => {
@@ -221,6 +250,9 @@ export class Viewer {
     this.pano = null;
     this.panoOn = this.panoMax = false;
     this.panoPane.setImage(null);
+    this.vol3d = null;
+    this.threeOn = this.threeMax = false;
+    this.pane3d.setVolume(null, vol.axes);
     this.applyLayout();
     this.box = fullBounds(vol);
     cancelAnimationFrame(this.boxAnim);
@@ -289,6 +321,7 @@ export class Viewer {
     this.layout = layout;
     this.maximised = null;
     this.panoOn = this.panoMax = false;
+    this.threeOn = this.threeMax = false;
     this.applyLayout();
   }
 
@@ -433,6 +466,36 @@ export class Viewer {
     return this.marks.summary().find((s) => s.id === m.id)!;
   }
 
+  // ---- 3D ------------------------------------------------------------------------------
+
+  is3D(): boolean {
+    return this.threeOn;
+  }
+
+  /**
+   * Shows or hides the 3D view, preparing the GPU copy of the scan the first time.
+   * `onProgress` gets a fraction while preparing and null when done.
+   */
+  async show3D(on: boolean, onProgress: (fraction: number | null) => void): Promise<void> {
+    const vol = this.vol;
+    if (!vol) return;
+    if (on && !this.vol3d) {
+      try {
+        const built = await buildVolume3D(vol, onProgress);
+        if (this.vol !== vol) return;
+        this.vol3d = built;
+        this.pane3d.setVolume(built, vol.axes);
+      } finally {
+        onProgress(null);
+      }
+    }
+    this.panoOn = this.panoMax = false;
+    this.threeOn = on;
+    this.threeMax = false;
+    this.maximised = null;
+    this.applyLayout();
+  }
+
   // ---- panoramic ------------------------------------------------------------------------
 
   isPanoramic(): boolean {
@@ -447,6 +510,7 @@ export class Viewer {
     this.panoProgress = onProgress;
     if (on && !this.pano) await this.buildPano('standard');
     if (on && !this.pano) return;
+    this.threeOn = this.threeMax = false;
     this.panoOn = on;
     this.panoMax = false;
     this.maximised = null;
@@ -494,20 +558,26 @@ export class Viewer {
   // ---- layout ---------------------------------------------------------------------------
 
   private enlarge(p: Pane): void {
-    this.panoMax = false;
+    this.panoMax = this.threeMax = false;
     if (this.maximised) this.maximised = null;
-    else if (!this.panoOn && this.layout === 'focus' && p !== this.focus) this.focus = p;
+    else if (!this.panoOn && !this.threeOn && this.layout === 'focus' && p !== this.focus) this.focus = p;
     else this.maximised = p;
     this.applyLayout();
   }
 
   private applyLayout(): void {
-    const mode = this.maximised ? 'max' : this.panoOn ? (this.panoMax ? 'panomax' : 'pano') : this.layout;
+    const mode = this.maximised
+      ? 'max'
+      : this.threeOn
+        ? (this.threeMax ? 'threemax' : 'three')
+        : this.panoOn
+          ? (this.panoMax ? 'panomax' : 'pano')
+          : this.layout;
     this.grid.className = `panes layout-${mode}`;
     this.grid.dataset.tool = this.tool;
     for (const p of this.panes) {
       p.el.classList.toggle('is-focus', p === (this.maximised ?? this.focus));
-      const state = this.maximised === p ? 'restore' : !this.panoOn && this.layout === 'focus' && p !== this.focus ? 'swap' : 'max';
+      const state = this.maximised === p ? 'restore' : !this.panoOn && !this.threeOn && this.layout === 'focus' && p !== this.focus ? 'swap' : 'max';
       p.enlargeBtn.innerHTML = state === 'restore' ? ICON_RESTORE : ICON_EXPAND;
       p.enlargeBtn.title =
         state === 'restore' ? 'Back to all views' : state === 'swap' ? 'Make this the large view' : 'Show only this view';
@@ -515,6 +585,7 @@ export class Viewer {
     }
     this.events.onLayout(this.layout);
     this.events.onPanoramic(this.panoOn);
+    this.events.on3D(this.threeOn);
     this.invalidate();
   }
 
@@ -532,6 +603,8 @@ export class Viewer {
     }
     const r = this.panoPane.el.getBoundingClientRect();
     this.panoPane.rect = { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
+    const t = this.pane3d.el.getBoundingClientRect();
+    this.pane3d.rect = { x: t.left - base.left, y: t.top - base.top, w: t.width, h: t.height };
   }
 
   // ---- geometry -------------------------------------------------------------------------
@@ -1012,6 +1085,8 @@ export class Viewer {
 
     const panoDraw = this.panoPane.prepare(dpr);
     if (panoDraw) draws.push(panoDraw);
+    // The 3D picture is ray cast off-screen first (only when it changed), then copied in below.
+    const threeRect = this.pane3d.prepare(dpr);
 
     this.renderer.draw(draws, {
       center: this.center,
@@ -1025,7 +1100,9 @@ export class Viewer {
       this.drawOverlay(p, dpr);
       this.updateText(p);
     }
+    if (threeRect) this.pane3d.blit(threeRect, H);
     this.panoPane.overlay(ctx, dpr);
+    this.pane3d.overlay(ctx, dpr);
   }
 
   private drawOverlay(p: Pane, dpr: number): void {
