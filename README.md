@@ -13,8 +13,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   dragged one plane at a time.
 - Tools: crosshair, scroll, contrast, pan, zoom. Zoom is linked across views unless switched off.
 - One-click brightness presets, with the values shown beside the pointer while adjusting.
-- One-click panoramic: finds the dental arch automatically and unrolls a curved slab along it,
-  following the upper and lower teeth separately. Click a tooth on it to bring every view there.
+- One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
+  curved slab that follows the bone at every height from the chin to the condyles. Click a
+  point on it to bring every view there.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text.
@@ -52,7 +53,8 @@ npm run dev
 - One file per slice; single-file multi-frame scans are not read yet.
 - Views are the three standard planes; oblique slicing, 3D rendering and intraoral scan
   overlay are planned.
-- The panoramic needs teeth to find the arch, and its curve cannot yet be adjusted by hand.
-  Distances cannot be measured on it.
+- The panoramic has been checked on one real scan and on a copy of it with the teeth removed
+  digitally, not yet on a real edentulous scan. Its curve cannot be adjusted by hand, and
+  distances cannot be measured on it.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.

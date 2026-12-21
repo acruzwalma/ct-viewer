@@ -35,6 +35,8 @@ export interface Panorama {
   outline(axialSlice: number): { centre: Float32Array; inner: Float32Array; outer: Float32Array };
 }
 
+/** How far the curve is carried straight on past the last bone found at each end (mm). */
+const EXTEND_MM = 40;
 /** How far above and below the bite the image reaches (mm). */
 const ABOVE_BITE_MM = 68;
 const BELOW_BITE_MM = 58;
@@ -75,19 +77,43 @@ function sharpen(image: Int16Array, width: number, height: number, sigmaX: numbe
   }
 }
 
-/** The arch as one sample per image column, in millimetres from the canonical grid's corner. */
+/**
+ * The arch as one sample per image column, in millimetres from the canonical grid's corner:
+ * a base curve with its sideways normal, plus how far along that normal the middle of the
+ * slab sits at each height. That offset field is what lets the slab lean with the jaw, from
+ * the chin up through the teeth to the condyles, instead of standing straight up.
+ */
 interface Arch {
   n: number;
-  lowerX: Float64Array;
-  lowerY: Float64Array;
-  upperX: Float64Array;
-  upperY: Float64Array;
+  baseX: Float64Array;
+  baseY: Float64Array;
   normalX: Float64Array;
   normalY: Float64Array;
-  /** Height of the bite (mm up the canonical Z axis), where the two jaw curves blend. */
+  /** Offsets (mm) on a coarse grid: `levels` heights by `tracked` columns. */
+  field: Float32Array;
+  levels: number;
+  tracked: number;
+  /** Image columns between tracked columns, and height (mm) of the first level and between levels. */
+  colStride: number;
+  levelStartMm: number;
+  levelStepMm: number;
+  /** Height of the bite (mm up the canonical Z axis); the image is cropped around it. */
   biteMm: number;
   colMm: number;
   air: number;
+}
+
+/** A starting curve found at one or two heights, as distance from an origin along each ray. */
+interface Seed {
+  originX: number;
+  originY: number;
+  /** Per ray: distance (mm) to the lower and upper jaw; NaN where nothing was found. */
+  lower: Float64Array;
+  upper: Float64Array;
+  /** Heights (mm) the two curves were found at; equal when there is a single curve. */
+  lowerMm: number;
+  upperMm: number;
+  biteMm: number;
 }
 
 interface Grid {
@@ -211,11 +237,19 @@ function interp(at: Float64Array, xs: Float64Array, ys: Float64Array): Float64Ar
   return out;
 }
 
+const RAY_ANGLES: number[] = [];
+for (let a = -138; a <= 138.001; a += 1.5) RAY_ANGLES.push((a * Math.PI) / 180);
+
 /**
- * Finds the arch. Teeth are the densest thing in the scan apart from metal, so the bite is
- * the height where dense voxels peak; rays cast from between the molars then find the teeth
- * (separately just below and just above the bite, since the two jaws do not line up at the
- * front) and, behind the last teeth, the bone of the jaw leading back to the rami.
+ * Finds the arch in three steps.
+ *
+ * 1. A starting curve. The chin is the lowest bone near the front of the face; rays cast from
+ *    the midline behind it find the body of the mandible in the few centimetres above, with or
+ *    without teeth. If the scan does not include the chin, the teeth are used instead: the bite
+ *    is the height where the densest voxels peak, and the rays find the teeth either side of it.
+ * 2. Following the bone. From the starting height the curve is carried up and down the scan
+ *    one level at a time, each column moving sideways to stay on the bone it finds nearby.
+ * 3. Smoothing the result into the offset field the image is sampled through.
  */
 function findArch(vol: Volume, g: Grid): Arch {
   const d = vol.data;
@@ -245,42 +279,22 @@ function findArch(vol: Volume, g: Grid): Arch {
   const pitchX = sxy * spX;
   const pitchY = sxy * spY;
   const pitchZ = sz * spZ;
+  const slice = cx * cy;
   const value = (bin: number) => bin * 16 - 32768;
 
   const lo = percentileBin(hist, 0, 4095, 0.005);
   const hi = percentileBin(hist, 0, 4095, 0.995);
   const airBin = otsu(hist, lo, hi) + 1;
   const tissueTop = percentileBin(hist, airBin, 4095, 0.995);
+  const airLevel = value(airBin);
   const boneLevel = value(otsu(hist, airBin, tissueTop) + 1);
   const teethLevel = value(tissueTop);
   const air = value(lo);
 
-  // The bite: the height with the most teeth-dense voxels, smoothed over about 5 mm.
-  const counts = new Float64Array(cz);
-  const slice = cx * cy;
-  for (let z = 0; z < cz; z++) {
-    let c = 0;
-    for (let i = z * slice, end = i + slice; i < end; i++) if (coarse[i] > teethLevel) c++;
-    counts[z] = c;
-  }
-  const win = Math.max(1, Math.round(5 / pitchZ));
-  let bite = 0;
-  let bestCount = -1;
-  for (let z = 0; z < cz; z++) {
-    let c = 0;
-    for (let k = -(win >> 1); k <= win >> 1; k++) c += counts[Math.min(cz - 1, Math.max(0, z + k))];
-    if (c > bestCount) {
-      bestCount = c;
-      bite = z;
-    }
-  }
-
-  /** Brightest value down each column of the scan between two heights (mm) relative to the bite. */
-  const projection = (fromMm: number, toMm: number): Int16Array => {
-    const z0 = Math.max(0, bite + Math.round(fromMm / pitchZ));
-    const z1 = Math.min(cz, bite + Math.round(toMm / pitchZ));
+  /** Brightest value down each column of the scan between two coarse heights. */
+  const projection = (z0: number, z1: number): Int16Array => {
     const out = new Int16Array(slice).fill(-32768);
-    for (let z = z0; z < z1; z++) {
+    for (let z = Math.max(0, z0); z < Math.min(cz, z1); z++) {
       const off = z * slice;
       for (let i = 0; i < slice; i++) {
         const v = coarse[off + i];
@@ -289,39 +303,17 @@ function findArch(vol: Volume, g: Grid): Arch {
     }
     return out;
   };
-  const jaw = projection(-22, 6);
-  const lowerTeeth = projection(-10, -1);
-  const upperTeeth = projection(1, 10);
-  const crowns = projection(-7, 7);
-
-  const tx: number[] = [];
-  const ty: number[] = [];
-  for (let y = 0; y < cy; y++) {
-    for (let x = 0; x < cx; x++) {
-      if (crowns[y * cx + x] > teethLevel) {
-        tx.push(x);
-        ty.push(y);
-      }
-    }
-  }
-  if (tx.length < 150) {
-    throw new Error('No teeth were found to follow, so a panoramic view could not be made from this scan.');
-  }
-  tx.sort((a, b) => a - b);
-  ty.sort((a, b) => a - b);
-  const at = (s: number[], f: number) => s[Math.min(s.length - 1, Math.floor(s.length * f))];
-  // The ray origin sits on the midline, level with the back teeth, so each ray crosses the arch once.
-  const originX = ((at(tx, 0.02) + at(tx, 0.98)) / 2 + 0.5) * pitchX;
-  const originY = (at(ty, 0.92) + 0.5) * pitchY;
+  const levelsFor = (mm: number) => Math.round(mm / pitchZ);
+  const at = (sorted: number[], f: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * f))];
 
   const rayStep = Math.min(pitchX, pitchY);
   const rayCount = Math.floor((110 - 3) / rayStep);
-  const angles: number[] = [];
-  for (let a = -138; a <= 138.001; a += 1.5) angles.push((a * Math.PI) / 180);
   const weights = new Float64Array(rayCount);
-
   /** Weighted centre (mm from the origin) of the outermost dense stretch along a ray. */
-  const outermost = (theta: number, image: Int16Array, level: number, cap: number, gapMm: number, need: number): number => {
+  const outermost = (
+    originX: number, originY: number, theta: number,
+    image: Int16Array, level: number, cap: number, gapMm: number, need: number,
+  ): number => {
     const sin = Math.sin(theta);
     const cos = Math.cos(theta);
     let last = -1;
@@ -350,114 +342,376 @@ function findArch(vol: Volume, g: Grid): Arch {
     }
     return sum >= need ? moment / sum : NaN;
   };
-
   // The "need" figures are sums of (value - level) over ray samples; scale them to the sampling.
   const scale = 0.5 / rayStep;
-  const rLower = new Float64Array(angles.length);
-  const rUpper = new Float64Array(angles.length);
-  const found = new Uint8Array(angles.length);
-  angles.forEach((theta, i) => {
-    const low = outermost(theta, lowerTeeth, teethLevel, 2000, 10, 1500 * scale);
-    const up = outermost(theta, upperTeeth, teethLevel, 2000, 10, 1500 * scale);
-    const bone = outermost(theta, jaw, boneLevel, 3000, 6, 600 * scale);
-    const l = !Number.isNaN(low) ? low : !Number.isNaN(up) ? up : bone;
-    const u = !Number.isNaN(up) ? up : !Number.isNaN(low) ? low : bone;
-    rLower[i] = l;
-    rUpper[i] = u;
-    found[i] = Number.isNaN(l) ? 0 : 1;
-  });
 
-  // Keep the unbroken run of rays either side of straight ahead, bridging gaps of a few rays.
-  const mid = angles.length >> 1;
-  const near = (from: number, to: number) => {
-    for (let i = Math.max(0, from); i <= Math.min(angles.length - 1, to); i++) if (found[i]) return true;
-    return false;
+  /** The ray origin: on the midline, level with the back of a set of points (coarse x, y). */
+  const originOf = (xs: number[], ys: number[]): [number, number] => {
+    xs.sort((p, q) => p - q);
+    ys.sort((p, q) => p - q);
+    return [((at(xs, 0.02) + at(xs, 0.98)) / 2 + 0.5) * pitchX, (at(ys, 0.92) + 0.5) * pitchY];
   };
-  let first = mid;
-  while (first > 0 && near(first - 5, first - 1)) first--;
-  let last = mid;
-  while (last < angles.length - 1 && near(last + 1, last + 5)) last++;
-  while (first < last && !found[first]) first++;
-  while (last > first && !found[last]) last--;
-  const count = last - first + 1;
-  if (count < 40) throw new Error('The dental arch could not be traced in this scan.');
 
-  const fill = (r: Float64Array): Float64Array => {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (let i = first; i <= last; i++) {
-      if (found[i]) {
-        xs.push(i);
-        ys.push(r[i]);
+  // ---- step 1a: start from the teeth ------------------------------------------------------
+  const seedFromTeeth = (): Seed | null => {
+    // The bite: the height with the most teeth-dense voxels, smoothed over about 5 mm.
+    const counts = new Float64Array(cz);
+    for (let z = 0; z < cz; z++) {
+      let c = 0;
+      for (let i = z * slice, end = i + slice; i < end; i++) if (coarse[i] > teethLevel) c++;
+      counts[z] = c;
+    }
+    const win = Math.max(1, levelsFor(5));
+    let bite = 0;
+    let best = -1;
+    for (let z = 0; z < cz; z++) {
+      let c = 0;
+      for (let k = -(win >> 1); k <= win >> 1; k++) c += counts[Math.min(cz - 1, Math.max(0, z + k))];
+      if (c > best) {
+        best = c;
+        bite = z;
       }
     }
-    const idx = new Float64Array(count).map((_, k) => first + k);
-    return gaussian(medianFilter(interp(idx, Float64Array.from(xs), Float64Array.from(ys)), 7), 3);
-  };
-  const lowerR = fill(rLower);
-  const upperR = fill(rUpper);
-
-  const toXY = (r: Float64Array): [Float64Array, Float64Array] => {
-    const x = new Float64Array(count);
-    const y = new Float64Array(count);
-    for (let k = 0; k < count; k++) {
-      x[k] = originX + r[k] * Math.sin(angles[first + k]);
-      y[k] = originY - r[k] * Math.cos(angles[first + k]);
+    const crowns = projection(bite + levelsFor(-7), bite + levelsFor(7));
+    const tx: number[] = [];
+    const ty: number[] = [];
+    for (let y = 0; y < cy; y++) {
+      for (let x = 0; x < cx; x++) {
+        if (crowns[y * cx + x] > teethLevel) {
+          tx.push(x);
+          ty.push(y);
+        }
+      }
     }
-    return [x, y];
+    // Too few dense points to be a dentition: scattered flecks, or no teeth at all.
+    if (tx.length * pitchX * pitchY < 85) return null;
+    const [originX, originY] = originOf(tx, ty);
+    const jaw = projection(bite + levelsFor(-22), bite + levelsFor(6));
+    const lowerTeeth = projection(bite + levelsFor(-10), bite + levelsFor(-1));
+    const upperTeeth = projection(bite + levelsFor(1), bite + levelsFor(10));
+    const lower = new Float64Array(RAY_ANGLES.length);
+    const upper = new Float64Array(RAY_ANGLES.length);
+    let withTeeth = 0;
+    RAY_ANGLES.forEach((theta, i) => {
+      const low = outermost(originX, originY, theta, lowerTeeth, teethLevel, 2000, 10, 1500 * scale);
+      const up = outermost(originX, originY, theta, upperTeeth, teethLevel, 2000, 10, 1500 * scale);
+      const bone = outermost(originX, originY, theta, jaw, boneLevel, 3000, 6, 600 * scale);
+      if (!Number.isNaN(low) || !Number.isNaN(up)) withTeeth++;
+      lower[i] = !Number.isNaN(low) ? low : !Number.isNaN(up) ? up : bone;
+      upper[i] = !Number.isNaN(up) ? up : !Number.isNaN(low) ? low : bone;
+    });
+    if (withTeeth < 12) return null;
+    const biteMm = (bite + 0.5) * pitchZ;
+    return { originX, originY, lower, upper, lowerMm: biteMm - 4, upperMm: biteMm + 4, biteMm };
   };
-  const [lx, ly] = toXY(lowerR);
-  const [ux, uy] = toXY(upperR);
 
-  // One image column per `colMm` of length along the curve midway between the two jaws.
-  const colMm = Math.min(spX, spY);
-  const along = new Float64Array(count);
-  for (let k = 1; k < count; k++) {
-    along[k] = along[k - 1] + Math.hypot((lx[k] + ux[k] - lx[k - 1] - ux[k - 1]) / 2, (ly[k] + uy[k] - ly[k - 1] - uy[k - 1]) / 2);
-  }
-  const inner = Math.floor(along[count - 1] / colMm);
-  const stations = new Float64Array(inner).map((_, i) => i * colMm);
-  const sigma = 4 / colMm;
-  const column = (a: Float64Array) => gaussian(interp(stations, along, a), sigma);
-  const cols = [lx, ly, ux, uy].map(column);
+  // ---- step 1b: start from the jaw bone, for scans without teeth ---------------------------
+  const seedFromBone = (): Seed | null => {
+    // Head midline: the centre of everything that is not air.
+    let total = 0;
+    let moment = 0;
+    for (let z = 0; z < cz; z += 4) {
+      for (let y = 0; y < cy; y++) {
+        const row = z * slice + y * cx;
+        for (let x = 0; x < cx; x++) {
+          if (coarse[row + x] > airLevel) {
+            total++;
+            moment += x;
+          }
+        }
+      }
+    }
+    if (total === 0) return null;
+    const midX = moment / total;
+    const x0 = Math.max(0, Math.round(midX - 25 / pitchX));
+    const x1 = Math.min(cx, Math.round(midX + 25 / pitchX));
 
-  // Carry both ends straight on past the last bone found, to take in the back of the rami.
-  const extend = Math.round(22 / colMm);
-  const chord = Math.max(2, Math.round(3 / colMm));
-  const n = inner + 2 * extend;
-  const meanX = new Float64Array(inner).map((_, i) => (cols[0][i] + cols[2][i]) / 2);
-  const meanY = new Float64Array(inner).map((_, i) => (cols[1][i] + cols[3][i]) / 2);
-  const unit = (ax: number, ay: number): [number, number] => {
-    const l = Math.hypot(ax, ay) || 1;
-    return [ax / l, ay / l];
+    // How far forward the bone reaches at each height, within 25 mm of the midline.
+    const front = new Float64Array(cz).fill(Infinity);
+    let foremost = Infinity;
+    for (let z = 0; z < cz; z++) {
+      for (let y = 0; y < cy; y++) {
+        let c = 0;
+        const row = z * slice + y * cx;
+        for (let x = x0; x < x1; x++) if (coarse[row + x] > boneLevel) c++;
+        if (c >= 3) {
+          front[z] = y;
+          break;
+        }
+      }
+      if (front[z] < foremost) foremost = front[z];
+    }
+    // The chin: the lowest height where bone comes within 40 mm of the foremost bone in the scan
+    // and stays there for 6 mm going up. The hyoid and spine below it sit much further back.
+    const reach = foremost + 40 / pitchY;
+    const run = Math.max(1, levelsFor(6));
+    let chin = -1;
+    for (let z = 0; z + run <= cz && chin < 0; z++) {
+      let ok = true;
+      for (let k = 0; k < run && ok; k++) ok = front[z + k] < reach;
+      if (ok) chin = z;
+    }
+    if (chin < 0) return null;
+
+    // The body of the mandible lies in the 4 cm above the chin, teeth or no teeth.
+    const z0 = chin + levelsFor(3);
+    const z1 = chin + levelsFor(40);
+    const jaw = projection(z0, z1);
+    let chinFront = Infinity;
+    for (let z = chin; z < Math.min(cz, z1); z++) if (front[z] < chinFront) chinFront = front[z];
+    const limit = chinFront + 45 / pitchY;
+    const bx: number[] = [];
+    const by: number[] = [];
+    for (let y = 0; y < Math.min(cy, limit); y++) {
+      for (let x = 0; x < cx; x++) {
+        if (jaw[y * cx + x] > boneLevel) {
+          bx.push(x);
+          by.push(y);
+        }
+      }
+    }
+    if (bx.length < 50) return null;
+    const [originX, originY] = originOf(bx, by);
+    const r = new Float64Array(RAY_ANGLES.length);
+    RAY_ANGLES.forEach((theta, i) => {
+      r[i] = outermost(originX, originY, theta, jaw, boneLevel, 3000, 6, 600 * scale);
+    });
+    const startMm = (chin + 0.5) * pitchZ + 20;
+    return { originX, originY, lower: r, upper: r, lowerMm: startMm, upperMm: startMm, biteMm: (chin + 0.5) * pitchZ + 40 };
   };
-  const startDir = unit(meanX[0] - meanX[chord], meanY[0] - meanY[chord]);
-  const endDir = unit(meanX[inner - 1] - meanX[inner - 1 - chord], meanY[inner - 1] - meanY[inner - 1 - chord]);
-  const stretch = (a: Float64Array, axis: 0 | 1): Float64Array => {
-    const out = new Float64Array(n);
+
+  // ---- from rays to image columns ---------------------------------------------------------
+  const toColumns = (seed: Seed) => {
+    const found = new Uint8Array(RAY_ANGLES.length);
+    for (let i = 0; i < found.length; i++) found[i] = Number.isNaN(seed.lower[i]) ? 0 : 1;
+    // Keep the unbroken run of rays either side of straight ahead, bridging gaps of a few rays.
+    const mid = RAY_ANGLES.length >> 1;
+    const near = (from: number, to: number) => {
+      for (let i = Math.max(0, from); i <= Math.min(found.length - 1, to); i++) if (found[i]) return true;
+      return false;
+    };
+    // Walking outward, the run also ends where the distance jumps: past the back of the ramus the
+    // next bone a ray meets (mastoid, vertebra) is not part of the jaw.
+    // The test applies only behind the molars, and against the last few rays rather than one, so
+    // an uneven ridge further forward does not cut the arch short.
+    const behind = (95 * Math.PI) / 180;
+    const walk = (dir: 1 | -1): number => {
+      let end = mid;
+      const recent: number[] = [];
+      for (let i = mid; i >= 0 && i < found.length; i += dir) {
+        if (found[i]) {
+          const r = seed.lower[i];
+          if (recent.length >= 3 && Math.abs(RAY_ANGLES[i]) > behind && Math.abs(r - median(recent.slice(-3))) > 12) break;
+          recent.push(r);
+          end = i;
+        } else if (!(dir > 0 ? near(i + 1, i + 5) : near(i - 5, i - 1))) break;
+      }
+      return end;
+    };
+    const first = walk(-1);
+    const last = walk(1);
+    const count = last - first + 1;
+    let hits = 0;
+    for (let i = first; i <= last; i++) hits += found[i];
+    if (count < 40 || hits < 30) return null;
+
+    const fill = (r: Float64Array): Float64Array => {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let i = first; i <= last; i++) {
+        if (found[i]) {
+          xs.push(i);
+          ys.push(r[i]);
+        }
+      }
+      const idx = new Float64Array(count).map((_, k) => first + k);
+      return gaussian(medianFilter(interp(idx, Float64Array.from(xs), Float64Array.from(ys)), 7), 3);
+    };
+    const toXY = (r: Float64Array): [Float64Array, Float64Array] => {
+      const x = new Float64Array(count);
+      const y = new Float64Array(count);
+      for (let k = 0; k < count; k++) {
+        x[k] = seed.originX + r[k] * Math.sin(RAY_ANGLES[first + k]);
+        y[k] = seed.originY - r[k] * Math.cos(RAY_ANGLES[first + k]);
+      }
+      return [x, y];
+    };
+    const [lx, ly] = toXY(fill(seed.lower));
+    const [ux, uy] = toXY(fill(seed.upper));
+
+    // One image column per `colMm` of length along the curve midway between the two jaws.
+    const colMm = Math.min(spX, spY);
+    const along = new Float64Array(count);
+    for (let k = 1; k < count; k++) {
+      along[k] = along[k - 1] + Math.hypot((lx[k] + ux[k] - lx[k - 1] - ux[k - 1]) / 2, (ly[k] + uy[k] - ly[k - 1] - uy[k - 1]) / 2);
+    }
+    const inner = Math.floor(along[count - 1] / colMm);
+    // Shorter than this is not a jaw: a fragment, or something else entirely.
+    if (inner < 90 / colMm) return null;
+    const stations = new Float64Array(inner).map((_, i) => i * colMm);
+    const sigma = 4 / colMm;
+    const cols = [lx, ly, ux, uy].map((a) => gaussian(interp(stations, along, a), sigma));
+
+    // Carry both ends straight on past the last bone found, to reach the condyles.
+    const extend = Math.round(EXTEND_MM / colMm);
+    const chord = Math.max(2, Math.round(3 / colMm));
+    const n = inner + 2 * extend;
+    const meanX = new Float64Array(inner).map((_, i) => (cols[0][i] + cols[2][i]) / 2);
+    const meanY = new Float64Array(inner).map((_, i) => (cols[1][i] + cols[3][i]) / 2);
+    const unit = (ax: number, ay: number): [number, number] => {
+      const l = Math.hypot(ax, ay) || 1;
+      return [ax / l, ay / l];
+    };
+    const startDir = unit(meanX[0] - meanX[chord], meanY[0] - meanY[chord]);
+    const endDir = unit(meanX[inner - 1] - meanX[inner - 1 - chord], meanY[inner - 1] - meanY[inner - 1 - chord]);
+    const stretch = (a: Float64Array, axis: 0 | 1): Float64Array => {
+      const out = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        if (i < extend) out[i] = a[0] + (extend - i) * colMm * startDir[axis];
+        else if (i >= extend + inner) out[i] = a[inner - 1] + (i - extend - inner + 1) * colMm * endDir[axis];
+        else out[i] = a[i - extend];
+      }
+      return out;
+    };
+    const lowerX = stretch(cols[0], 0);
+    const lowerY = stretch(cols[1], 1);
+    const upperX = stretch(cols[2], 0);
+    const upperY = stretch(cols[3], 1);
+    const baseX = new Float64Array(n).map((_, i) => (lowerX[i] + upperX[i]) / 2);
+    const baseY = new Float64Array(n).map((_, i) => (lowerY[i] + upperY[i]) / 2);
+    const normalX = new Float64Array(n);
+    const normalY = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      if (i < extend) out[i] = a[0] + (extend - i) * colMm * startDir[axis];
-      else if (i >= extend + inner) out[i] = a[inner - 1] + (i - extend - inner + 1) * colMm * endDir[axis];
-      else out[i] = a[i - extend];
+      const a = Math.max(0, i - 1);
+      const b = Math.min(n - 1, i + 1);
+      const [tX, tY] = unit(baseX[b] - baseX[a], baseY[b] - baseY[a]);
+      normalX[i] = tY;
+      normalY[i] = -tX;
     }
-    return out;
+    // Where the lower and upper curves sit relative to the base, along its normal.
+    const lowerOff = new Float64Array(n).map((_, i) => (lowerX[i] - baseX[i]) * normalX[i] + (lowerY[i] - baseY[i]) * normalY[i]);
+    const upperOff = new Float64Array(n).map((_, i) => (upperX[i] - baseX[i]) * normalX[i] + (upperY[i] - baseY[i]) * normalY[i]);
+    return { n, colMm, baseX, baseY, normalX, normalY, lowerOff, upperOff };
   };
-  const lowerX = stretch(cols[0], 0);
-  const lowerY = stretch(cols[1], 1);
-  const upperX = stretch(cols[2], 0);
-  const upperY = stretch(cols[3], 1);
 
-  const normalX = new Float64Array(n);
-  const normalY = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1);
-    const b = Math.min(n - 1, i + 1);
-    const [tX, tY] = unit((lowerX[b] + upperX[b] - lowerX[a] - upperX[a]) / 2, (lowerY[b] + upperY[b] - lowerY[a] - upperY[a]) / 2);
-    normalX[i] = tY;
-    normalY[i] = -tX;
+  // The jaw bone is tried first because it is always there. Teeth are the fallback for scans that
+  // do not reach down to the chin; they cannot come first, because "teeth-dense" is judged
+  // relative to the scan, and in a patient without teeth the densest voxels are cortical bone.
+  const seeds: (() => Seed | null)[] = [seedFromBone, seedFromTeeth];
+  let seed: Seed | null = null;
+  let curve: ReturnType<typeof toColumns> = null;
+  for (const make of seeds) {
+    seed = make();
+    curve = seed && toColumns(seed);
+    if (curve) break;
+  }
+  if (!seed || !curve) {
+    throw new Error('The jaws could not be found in this scan, so a panoramic view could not be made.');
+  }
+  const { n, colMm, baseX, baseY, normalX, normalY } = curve;
+
+  // ---- step 2: follow the bone up and down ------------------------------------------------
+  const colStride = Math.max(1, Math.round(1 / colMm));
+  const tracked = Math.ceil(n / colStride);
+  const levels = cz;
+  const field = new Float32Array(levels * tracked);
+  const seedLow = Math.min(levels - 1, Math.max(0, Math.round(seed.lowerMm / pitchZ - 0.5)));
+  const seedHigh = Math.min(levels - 1, Math.max(seedLow, Math.round(seed.upperMm / pitchZ - 0.5)));
+  for (let k = seedLow; k <= seedHigh; k++) {
+    const f = seedHigh > seedLow ? (k - seedLow) / (seedHigh - seedLow) : 0;
+    for (let c = 0; c < tracked; c++) {
+      const i = Math.min(n - 1, c * colStride);
+      field[k * tracked + c] = curve.lowerOff[i] * (1 - f) + curve.upperOff[i] * f;
+    }
   }
 
-  return { n, lowerX, lowerY, upperX, upperY, normalX, normalY, biteMm: (bite * sz + 0.5) * spZ, colMm, air };
+  const sampleStep = rayStep;
+  const reachSamples = Math.ceil(9 / sampleStep);
+  const needBone = 900 * (0.5 / sampleStep);
+  const held = new Float64Array(tracked);
+  const row = new Float64Array(tracked);
+  /** Moves the curve at level `k` onto nearby bone, starting from the offsets in `from`. */
+  const settle = (k: number, from: Float64Array): Float64Array => {
+    const za = Math.max(0, k - 1) * slice;
+    const zb = k * slice;
+    const zc = Math.min(cz - 1, k + 1) * slice;
+    for (let c = 0; c < tracked; c++) {
+      const i = Math.min(n - 1, c * colStride);
+      // The search widens a little while a column has had nothing to hold on to.
+      const window = 5 + Math.min(4, 0.5 * held[c]);
+      let sum = 0;
+      let moment = 0;
+      for (let s = -reachSamples; s <= reachSamples; s++) {
+        const t = s * sampleStep;
+        if (Math.abs(t) > window) continue;
+        const x = Math.round((baseX[i] + (from[c] + t) * normalX[i]) / pitchX - 0.5);
+        const y = Math.round((baseY[i] + (from[c] + t) * normalY[i]) / pitchY - 0.5);
+        if (x < 0 || y < 0 || x >= cx || y >= cy) continue;
+        const p = y * cx + x;
+        const v = Math.max(coarse[za + p], coarse[zb + p], coarse[zc + p]);
+        const w = Math.min(1500, Math.max(0, v - boneLevel));
+        sum += w;
+        moment += w * t;
+      }
+      if (sum > needBone) {
+        // Move part of the way, and no faster than the jaw could plausibly lean.
+        const move = 0.6 * pitchZ * (moment / sum);
+        row[c] = from[c] + Math.max(-pitchZ, Math.min(pitchZ, move));
+        held[c] = 0;
+      } else {
+        row[c] = from[c];
+        held[c] += pitchZ;
+      }
+    }
+    return gaussian(row, 3 / (colStride * colMm));
+  };
+  const sweep = (from: number, to: number, stepBy: number) => {
+    held.fill(0);
+    let prev: Float64Array = Float64Array.from(field.subarray(from * tracked, (from + 1) * tracked));
+    for (let k = from + stepBy; stepBy > 0 ? k <= to : k >= to; k += stepBy) {
+      prev = settle(k, prev);
+      field.set(prev, k * tracked);
+    }
+  };
+  if (seedLow === seedHigh) {
+    // A single starting curve came from a tall projection; settle it at its own height first.
+    let start: Float64Array = Float64Array.from(field.subarray(seedLow * tracked, (seedLow + 1) * tracked));
+    for (let pass = 0; pass < 5; pass++) start = settle(seedLow, start);
+    field.set(start, seedLow * tracked);
+  }
+  sweep(seedLow, 0, -1);
+  sweep(seedHigh, levels - 1, 1);
+
+  // ---- step 3: smooth along the height so the slab leans without kinks ----------------------
+  const column = new Float64Array(levels);
+  for (let c = 0; c < tracked; c++) {
+    for (let k = 0; k < levels; k++) column[k] = field[k * tracked + c];
+    const smooth = gaussian(column, 2 / pitchZ);
+    for (let k = 0; k < levels; k++) field[k * tracked + c] = smooth[k];
+  }
+
+  return {
+    n, baseX, baseY, normalX, normalY,
+    field, levels, tracked, colStride,
+    levelStartMm: 0.5 * pitchZ, levelStepMm: pitchZ,
+    biteMm: seed.biteMm, colMm, air,
+  };
+}
+
+/** The slab's sideways offset (mm) for an image column at a height, read from the coarse field. */
+function offsetAt(a: Arch, col: number, zMm: number): number {
+  const fc = Math.min(a.tracked - 1, Math.max(0, col / a.colStride));
+  const fk = Math.min(a.levels - 1, Math.max(0, (zMm - a.levelStartMm) / a.levelStepMm));
+  const c0 = Math.floor(fc);
+  const k0 = Math.floor(fk);
+  const c1 = Math.min(a.tracked - 1, c0 + 1);
+  const k1 = Math.min(a.levels - 1, k0 + 1);
+  const tc = fc - c0;
+  const tk = fk - k0;
+  const f = a.field;
+  const low = f[k0 * a.tracked + c0] * (1 - tc) + f[k0 * a.tracked + c1] * tc;
+  const high = f[k1 * a.tracked + c0] * (1 - tc) + f[k1 * a.tracked + c1] * tc;
+  return low * (1 - tk) + high * tk;
 }
 
 const archCache = new WeakMap<Volume, Arch>();
@@ -487,8 +741,11 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     half[i] = (front + (back - front) * smoothstep((fromMiddle - 0.25) / 0.5)) / 2;
   }
 
-  /** How far the slab has moved from the lower jaw's curve (0) to the upper jaw's (1) at a height. */
-  const blend = (zMm: number) => smoothstep((zMm - a.biteMm + 4) / 8);
+  /** Middle of the slab (mm) for an image column at a height. */
+  const centre = (i: number, zMm: number): [number, number] => {
+    const off = offsetAt(a, i, zMm);
+    return [a.baseX[i] + off * a.normalX[i], a.baseY[i] + off * a.normalY[i]];
+  };
 
   const STEPS = 33;
   const slabWeight = new Float64Array(STEPS);
@@ -499,20 +756,16 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     slabSum += slabWeight[k];
   }
 
-  // For one blend value: where each sample reads from (offset within a slice) and its four weights.
+  // For one height: where each sample reads from (offset within a slice) and its four weights.
   const offsets = new Int32Array(n * STEPS);
   const w00 = new Float32Array(n * STEPS);
   const w10 = new Float32Array(n * STEPS);
   const w01 = new Float32Array(n * STEPS);
   const w11 = new Float32Array(n * STEPS);
   const airShare = new Float32Array(n);
-  let tableFor = -1;
-  const fillTable = (w: number): void => {
-    if (w === tableFor) return;
-    tableFor = w;
+  const fillTable = (zMm: number): void => {
     for (let i = 0; i < n; i++) {
-      const px = a.lowerX[i] + w * (a.upperX[i] - a.lowerX[i]);
-      const py = a.lowerY[i] + w * (a.upperY[i] - a.lowerY[i]);
+      const [px, py] = centre(i, zMm);
       let outside = 0;
       for (let k = 0; k < STEPS; k++) {
         const f = (k / (STEPS - 1)) * 2 - 1;
@@ -549,7 +802,7 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   const dY = g.step[1];
   let lastPause = performance.now();
   for (let z = zTop; z >= zBottom; z--) {
-    fillTable(blend((z + 0.5) * spZ));
+    fillTable((z + 0.5) * spZ);
     const sliceBase = g.base + z * g.step[2];
     const row = (zTop - z) * n;
     for (let i = 0; i < n; i++) {
@@ -582,8 +835,7 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
 
   const position = (col: number, zMm: number): [number, number] => {
     const i = Math.min(n - 1, Math.max(0, Math.floor(col)));
-    const w = blend(zMm);
-    return [a.lowerX[i] + w * (a.upperX[i] - a.lowerX[i]), a.lowerY[i] + w * (a.upperY[i] - a.lowerY[i])];
+    return centre(i, zMm);
   };
   /** Canonical index along an axis to the volume's own index. */
   const toVolume = (axis: 0 | 1 | 2, c: number) => (g.neg[axis] ? g.n[axis] - 1 - c : c);
@@ -609,12 +861,13 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       const x = (toVolume(0, voxel[g.axes[0]]) + 0.5) * spX;
       const y = (toVolume(1, voxel[g.axes[1]]) + 0.5) * spY;
       const z = toVolume(2, voxel[g.axes[2]]);
-      const w = blend((z + 0.5) * spZ);
+      const zMm = (z + 0.5) * spZ;
       let best = 0;
       let bestD = Infinity;
       for (let i = 0; i < n; i++) {
-        const dx = a.lowerX[i] + w * (a.upperX[i] - a.lowerX[i]) - x;
-        const dy = a.lowerY[i] + w * (a.upperY[i] - a.lowerY[i]) - y;
+        const [px, py] = centre(i, zMm);
+        const dx = px - x;
+        const dy = py - y;
         const dist = dx * dx + dy * dy;
         if (dist < bestD) {
           bestD = dist;
@@ -625,10 +878,10 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     },
     outline(axialSlice) {
       const z = toVolume(2, axialSlice);
-      const w = blend((z + 0.5) * spZ);
+      const zMm = (z + 0.5) * spZ;
       const stride = Math.max(1, Math.round(1 / a.colMm));
       const count = Math.ceil(n / stride);
-      const centre = new Float32Array(count * 2);
+      const middle = new Float32Array(count * 2);
       const inner = new Float32Array(count * 2);
       const outer = new Float32Array(count * 2);
       // Canonical millimetres to the axial view's continuous voxel coordinates.
@@ -636,16 +889,15 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       const v = (mm: number) => (g.neg[1] ? nY - mm / spY : mm / spY);
       for (let k = 0; k < count; k++) {
         const i = Math.min(n - 1, k * stride);
-        const px = a.lowerX[i] + w * (a.upperX[i] - a.lowerX[i]);
-        const py = a.lowerY[i] + w * (a.upperY[i] - a.lowerY[i]);
-        centre[2 * k] = u(px);
-        centre[2 * k + 1] = v(py);
+        const [px, py] = centre(i, zMm);
+        middle[2 * k] = u(px);
+        middle[2 * k + 1] = v(py);
         inner[2 * k] = u(px - half[i] * a.normalX[i]);
         inner[2 * k + 1] = v(py - half[i] * a.normalY[i]);
         outer[2 * k] = u(px + half[i] * a.normalX[i]);
         outer[2 * k + 1] = v(py + half[i] * a.normalY[i]);
       }
-      return { centre, inner, outer };
+      return { centre: middle, inner, outer };
     },
   };
 }
