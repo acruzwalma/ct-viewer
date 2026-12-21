@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#111418" />
+    <title>CT Viewer</title>
+    <meta name="claude:search" content="A viewer for CT and cone-beam CT scans stored as DICOM files. Open a folder of slices or a zip and browse linked axial, coronal and sagittal views with crosshairs, zoom, pan and brightness presets. Dark, full-screen layout; the scan is read in the browser and not uploaded. Also known as a DICOM viewer or MPR viewer." />
+  </head>
+  <body>
+    <div id="app">
+      <header class="bar">
+        <div class="group">
+          <button id="open-folder" class="btn" title="Open a folder of DICOM slices (O)">
+            <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+            <span>Open folder</span>
+          </button>
+          <button id="open-files" class="btn" title="Open DICOM files or a zip">
+            <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
+            <span>Files / zip</span>
+          </button>
+        </div>
+
+        <div id="info" class="info" hidden>
+          <span id="info-patient" class="info-patient"></span>
+          <span id="info-study" class="info-study"></span>
+        </div>
+        <select id="series" class="select" title="Series" hidden></select>
+
+        <div class="spacer"></div>
+
+        <div id="controls" class="controls" hidden>
+          <div class="group seg" id="tools" role="radiogroup" aria-label="Tool">
+            <button class="btn icon" data-tool="crosshair" title="Crosshair: click to move all three views (C)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg>
+            </button>
+            <button class="btn icon" data-tool="scroll" title="Scroll: drag up or down through slices (S)">
+              <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
+            </button>
+            <button class="btn icon" data-tool="window" title="Brightness and contrast: drag (W), or right-drag with any tool">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>
+            </button>
+            <button class="btn icon" data-tool="pan" title="Pan: drag to move the image (P), or Shift-drag with any tool">
+              <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2 9 5M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3" /></svg>
+            </button>
+            <button class="btn icon" data-tool="zoom" title="Zoom: drag up or down (Z), or Ctrl-scroll / pinch with any tool">
+              <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 8v5M8 10.5h5" /></svg>
+            </button>
+          </div>
+
+          <div class="group">
+            <select id="preset" class="select" title="Brightness and contrast preset (1–5)"></select>
+            <span id="wl" class="wl" title="Window level and width"></span>
+          </div>
+
+          <div class="group">
+            <button id="layout" class="btn icon" title="Switch layout: three across, or one large and two small (L)">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16M14 12h7" /></svg>
+            </button>
+            <button id="lines" class="btn icon is-on" title="Show or hide the crosshair lines (X)">
+              <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18" /></svg>
+            </button>
+            <button id="smooth" class="btn icon is-on" title="Smooth interpolation on or off; off shows the raw voxels (M)">
+              <svg viewBox="0 0 24 24"><path d="M3 17c4 0 5-10 9-10s5 10 9 10" /></svg>
+            </button>
+            <button id="reset" class="btn icon" title="Reset zoom, position and brightness (R)">
+              <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9" /><path d="M4 4v5h5" /></svg>
+            </button>
+            <button id="privacy" class="btn icon" title="Hide or show patient details (H)">
+              <svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+            </button>
+            <button id="help" class="btn icon" title="Controls and shortcuts (?)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01" /></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="main">
+        <div id="stage" class="stage"></div>
+
+        <div id="empty" class="empty">
+          <div class="empty-card">
+            <svg class="empty-icon" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
+            <h1>Open a CT scan</h1>
+            <p>Drop a folder of DICOM slices or a zip here, or choose one.</p>
+            <div class="empty-actions">
+              <button id="empty-folder" class="btn primary">Choose folder</button>
+              <button id="empty-files" class="btn">Choose files or zip</button>
+            </div>
+            <p class="fine">Scans are read on this device and never uploaded. Not for diagnostic use.</p>
+          </div>
+        </div>
+
+        <div id="progress" class="progress" hidden>
+          <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        </div>
+
+        <div class="bottom-stack">
+          <div id="progress-text" class="progress-text" hidden></div>
+          <div id="notices" class="notices"></div>
+        </div>
+        <div id="dropzone" class="dropzone" hidden><div>Drop to open</div></div>
+      </main>
+    </div>
+
+    <dialog id="help-dialog" class="dialog">
+      <h2>Controls</h2>
+      <table>
+        <tbody>
+          <tr><th>Scroll wheel</th><td>Move through slices</td></tr>
+          <tr><th>Click or drag</th><td>Use the selected tool</td></tr>
+          <tr><th>Right-drag</th><td>Brightness (up/down) and contrast (left/right)</td></tr>
+          <tr><th>Shift-drag or middle-drag</th><td>Pan</td></tr>
+          <tr><th>Ctrl-scroll or pinch</th><td>Zoom at the pointer</td></tr>
+          <tr><th>Double-click</th><td>Enlarge one view, and again to go back</td></tr>
+          <tr><th>↑ ↓ &nbsp;/&nbsp; PgUp PgDn</th><td>Step 1 or 10 slices in the view under the pointer</td></tr>
+          <tr><th>C S W P Z</th><td>Crosshair, scroll, brightness, pan, zoom tools</td></tr>
+          <tr><th>1 – 5</th><td>Brightness presets</td></tr>
+          <tr><th>L &nbsp; X &nbsp; M &nbsp; I</th><td>Layout, crosshair lines, smoothing, invert</td></tr>
+          <tr><th>R &nbsp; H &nbsp; O</th><td>Reset, hide patient details, open folder</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">On a touch screen: one finger uses the selected tool, two fingers pinch to zoom and pan.</p>
+      <form method="dialog"><button class="btn primary">Close</button></form>
+    </dialog>
+
+    <input id="pick-folder" type="file" webkitdirectory multiple hidden />
+    <input id="pick-files" type="file" multiple hidden />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

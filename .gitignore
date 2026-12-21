@@ -1,0 +1,6 @@
+node_modules
+dist
+*.dcm
+*.zip
+DICOMDIR
+.DS_Store
