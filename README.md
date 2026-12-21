@@ -5,10 +5,16 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 
 ## What it does
 
-- Opens a folder of DICOM slices, loose files, or a zip (drag and drop or the Open buttons).
-- Shows linked axial, coronal and sagittal views with crosshairs.
-- Scroll, zoom, pan, brightness/contrast with presets, pixel value and position under the pointer.
-- Works with mouse, trackpad and touch.
+- Opens a folder of DICOM slices, loose files, or a zip (drag and drop or the Open menu).
+  On Chrome and Edge it can reopen the last scan; only a pointer to the folder is kept, on the device.
+- Shows linked axial, coronal and sagittal views, one large and two small by default, framed
+  on the anatomy rather than the surrounding air.
+- Each view has a slice slider, an enlarge button and a reset button. Crosshair lines can be
+  dragged one plane at a time.
+- Tools: crosshair, scroll, contrast, pan, zoom. Zoom is linked across views unless switched off.
+- One-click brightness presets, with the values shown beside the pointer while adjusting.
+- Grey value and millimetre position under the pointer (hold a finger still on touch screens).
+- Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
 ## Run it
 
@@ -29,7 +35,8 @@ npm run dev
 | `src/volume.ts` | The voxel block, patient-space geometry (mm, DICOM LPS), slice extraction |
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
-| `src/main.ts` | Page wiring: toolbar, progress, messages, shortcuts |
+| `src/recent.ts` | Remembers the last opened folder (file-system handle in IndexedDB) |
+| `src/main.ts` | Page wiring: toolbar, menus, progress, messages, shortcuts |
 
 ## Current limits
 

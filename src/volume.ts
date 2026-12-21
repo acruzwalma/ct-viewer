@@ -125,3 +125,96 @@ export function extractSlice(vol: Volume, w: 0 | 1 | 2, index: number, scratch: 
   }
   return { data: out, width: nj, height: nk };
 }
+
+export type Bounds = [[number, number], [number, number], [number, number]];
+
+export function fullBounds(vol: Volume): Bounds {
+  return [[0, vol.dims[0]], [0, vol.dims[1]], [0, vol.dims[2]]];
+}
+
+/**
+ * The box (in voxel coordinates, low edge to high edge per axis) that holds the patient
+ * rather than the surrounding air, so views can open zoomed to the anatomy. Works on a coarse
+ * sample: an Otsu threshold separates air from tissue whatever value scale the scanner uses.
+ */
+export function contentBounds(vol: Volume): Bounds {
+  const [ni, nj, nk] = vol.dims;
+  const d = vol.data;
+  const step = Math.max(1, Math.round(Math.cbrt((ni * nj * nk) / 4e6)));
+  const si = Math.ceil(ni / step);
+  const sj = Math.ceil(nj / step);
+  const sk = Math.ceil(nk / step);
+  const sample = new Int16Array(si * sj * sk);
+  const hist = new Float64Array(4096);
+  let n = 0;
+  for (let k = 0; k < nk; k += step) {
+    for (let j = 0; j < nj; j += step) {
+      let p = ni * (j + nj * k);
+      for (let i = 0; i < ni; i += step, p += step) {
+        const v = d[p];
+        sample[n++] = v;
+        hist[(v + 32768) >> 4]++;
+      }
+    }
+  }
+
+  // Ignore the extreme half percent at each end (padding values, metal) when splitting.
+  let lo = 0;
+  let hi = 4095;
+  for (let acc = 0; lo < 4095 && (acc += hist[lo]) < n * 0.005; lo++);
+  for (let acc = 0; hi > 0 && (acc += hist[hi]) < n * 0.005; hi--);
+  if (hi <= lo) return fullBounds(vol);
+
+  let total = 0;
+  let sumAll = 0;
+  for (let b = lo; b <= hi; b++) {
+    total += hist[b];
+    sumAll += b * hist[b];
+  }
+  let wB = 0;
+  let sumB = 0;
+  let best = -1;
+  let split = lo;
+  for (let b = lo; b < hi; b++) {
+    wB += hist[b];
+    sumB += b * hist[b];
+    const wF = total - wB;
+    if (wB === 0 || wF === 0) continue;
+    const diff = sumB / wB - (sumAll - sumB) / wF;
+    const between = wB * wF * diff * diff;
+    if (between > best) {
+      best = between;
+      split = b;
+    }
+  }
+  const threshold = (split + 1) * 16 - 32768;
+
+  const counts = [new Uint32Array(si), new Uint32Array(sj), new Uint32Array(sk)];
+  let q = 0;
+  for (let k = 0; k < sk; k++) {
+    for (let j = 0; j < sj; j++) {
+      for (let i = 0; i < si; i++) {
+        if (sample[q++] > threshold) {
+          counts[0][i]++;
+          counts[1][j]++;
+          counts[2][k]++;
+        }
+      }
+    }
+  }
+
+  const sizes = [si, sj, sk];
+  const out = fullBounds(vol);
+  for (let a = 0; a < 3; a++) {
+    // A slab counts as anatomy once tissue covers a small share of it, which skips stray specks.
+    const need = ((n / sizes[a]) * 0.004) | 0;
+    let first = 0;
+    let last = sizes[a] - 1;
+    while (first < last && counts[a][first] <= need) first++;
+    while (last > first && counts[a][last] <= need) last--;
+    if (counts[a][first] <= need) continue;
+    const margin = 0.03 * (last + 1 - first) * step;
+    out[a] = [Math.max(0, first * step - margin), Math.min(vol.dims[a], (last + 1) * step + margin)];
+  }
+  return out;
+}

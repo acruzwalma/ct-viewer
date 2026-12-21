@@ -32,7 +32,7 @@ export function autoWindow(vol: Volume): [number, number] {
 
 export function buildPresets(fileWindow: [number, number] | null): Preset[] {
   const list: Preset[] = [];
-  if (fileWindow) list.push({ id: 'file', label: 'Scanner default', center: fileWindow[0], width: fileWindow[1] });
+  if (fileWindow) list.push({ id: 'file', label: 'Default', center: fileWindow[0], width: fileWindow[1] });
   list.push(...FIXED);
   return list;
 }
