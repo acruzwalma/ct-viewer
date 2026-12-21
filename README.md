@@ -56,8 +56,8 @@ npm run dev
 - Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
 - One file per slice; single-file multi-frame scans are not read yet.
 - Slice views are the three standard planes only.
-- The panoramic has been checked on two real scans, one dentate and one edentulous, from the
-  same machine. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
+- The panoramic has been checked on three real scans from two machines. Implants that angle
+  away from the arch (zygomatic, pterygoid) are only partly shown on it; use the slice views. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 
