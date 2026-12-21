@@ -51,10 +51,18 @@ npm run dev
 
 - Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
 - One file per slice; single-file multi-frame scans are not read yet.
-- Views are the three standard planes; oblique slicing, 3D rendering and intraoral scan
-  overlay are planned.
-- The panoramic has been checked on one real scan and on a copy of it with the teeth removed
-  digitally, not yet on a real edentulous scan. Its curve cannot be adjusted by hand, and
-  distances cannot be measured on it.
+- Slice views are the three standard planes only.
+- The panoramic has been checked on two real scans, one dentate and one edentulous, from the
+  same machine. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
+
+## Planned
+
+- 3D rendering of the scan
+- Oblique slicing and cross-sections along the arch
+- Intraoral scan overlay
+- Comparing scans of the same patient at different times, aligned and overlaid to show change
+- Viewing the 3D scan in XR glasses
+- Lateral ceph tracing and measurements
+- Assisted interpretation, then virtual implant planning
