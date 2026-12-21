@@ -111,6 +111,9 @@ export interface PaneDraw {
   rowX: [number, number, number];
   rowY: [number, number, number];
   texPerPx: number;
+  /** Brightness window for this view alone; the shared settings apply when absent. */
+  center?: number;
+  width?: number;
 }
 
 export interface DrawSettings {
@@ -216,8 +219,6 @@ export class SliceRenderer {
     gl.activeTexture(gl.TEXTURE0);
     const u = this.uniforms;
     gl.uniform1i(u.uTex, 0);
-    gl.uniform1f(u.uCenter, settings.center);
-    gl.uniform1f(u.uWidth, Math.max(1, settings.width));
     gl.uniform1i(u.uFilter, settings.filter);
     gl.uniform1i(u.uInvert, settings.invert ? 1 : 0);
     gl.enable(gl.SCISSOR_TEST);
@@ -233,6 +234,8 @@ export class SliceRenderer {
       gl.uniform3f(u.uRowX, p.rowX[0], p.rowX[1], p.rowX[2]);
       gl.uniform3f(u.uRowY, p.rowY[0], p.rowY[1], p.rowY[2]);
       gl.uniform1f(u.uTexPerPx, p.texPerPx);
+      gl.uniform1f(u.uCenter, p.center ?? settings.center);
+      gl.uniform1f(u.uWidth, Math.max(1, p.width ?? settings.width));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.disable(gl.SCISSOR_TEST);

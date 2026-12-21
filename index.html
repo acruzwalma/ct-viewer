@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#111418" />
     <title>CT Viewer</title>
-    <meta name="claude:search" content="A viewer for CT and cone-beam CT scans stored as DICOM files. Open a folder of slices or a zip and browse linked axial, coronal and sagittal views with crosshairs, slice sliders, zoom, pan, brightness presets and distance, angle and region measurements. Dark, full-screen layout with a tool rail; the scan is read in the browser and not uploaded. Also known as a DICOM viewer or MPR viewer." />
+    <meta name="claude:search" content="A viewer for CT and cone-beam CT scans stored as DICOM files. Open a folder of slices or a zip and browse linked axial, coronal and sagittal views with crosshairs, slice sliders, zoom, pan, brightness presets, a one-click panoramic reconstruction, and distance, angle and region measurements. Dark, full-screen layout with a tool rail; the scan is read in the browser and not uploaded. Also known as a DICOM viewer or MPR viewer." />
   </head>
   <body>
     <div id="app">
@@ -34,6 +34,11 @@
         <div id="controls" class="controls" hidden>
           <div id="presets" class="chips" role="radiogroup" aria-label="Brightness preset"></div>
           <span id="wl" class="wl" title="Window level and width"></span>
+
+          <button id="pano" class="btn" aria-pressed="false" title="Panoramic view built from this scan (N)">
+            <svg viewBox="0 0 24 24"><path d="M3 7c6 3 12 3 18 0v10c-6-3-12-3-18 0z" /></svg>
+            <span>Panoramic</span>
+          </button>
 
           <div id="marks-wrap" class="menu-wrap" hidden>
             <button id="marks" class="btn" aria-haspopup="menu" aria-expanded="false" title="Measurements on this scan">
@@ -163,6 +168,7 @@
           <tr><th>Slider on a view’s right edge</th><td>Jump anywhere in the scan</td></tr>
           <tr><th>Click or drag</th><td>Use the selected tool</td></tr>
           <tr><th>Drag a crosshair line</th><td>Move just that plane</td></tr>
+          <tr><th>Panoramic (N)</th><td>Builds a panoramic from the scan. Click a tooth on it to bring all three views there; the wheel zooms it.</td></tr>
           <tr><th>Distance, Region</th><td>Drag to draw. Drag a point to adjust, or the shape to move it.</td></tr>
           <tr><th>Angle</th><td>Drag the first arm into the corner, then click where the second arm ends</td></tr>
           <tr><th>Delete or Backspace</th><td>Remove the selected measurement (or use its ✕)</td></tr>

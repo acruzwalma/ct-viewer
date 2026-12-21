@@ -96,6 +96,9 @@ try {
       for (const b of layoutButtons) b.setAttribute('aria-checked', String(b.dataset.layout === layout));
     },
     onMeasurements: listMeasurements,
+    onPanoramic(on) {
+      $('pano').setAttribute('aria-pressed', String(on));
+    },
   });
   viewer.setTool('crosshair');
   viewer.setLayout(recall('ctv.layout') === 'row' ? 'row' : 'focus');
@@ -416,6 +419,32 @@ document.addEventListener('fullscreenchange', () => {
 
 $('help').addEventListener('click', () => helpDialog.showModal());
 
+// ---- panoramic --------------------------------------------------------------------------
+
+let panoBusy = false;
+
+async function togglePanoramic(): Promise<void> {
+  if (!viewer || !volume || panoBusy) return;
+  if (!progress.hidden) {
+    notify('The panoramic can be built once the scan has finished loading.');
+    return;
+  }
+  panoBusy = true;
+  try {
+    await viewer.showPanoramic(!viewer.isPanoramic(), (fraction) => {
+      if (fraction === null) setProgress(null);
+      else setProgress(`Building panoramic  ${Math.round(fraction * 100)}%`, fraction);
+    });
+  } catch (e) {
+    setProgress(null);
+    notify(e instanceof Error ? e.message : String(e));
+  } finally {
+    panoBusy = false;
+  }
+}
+
+$('pano').addEventListener('click', () => void togglePanoramic());
+
 // ---- choosing what to open --------------------------------------------------------------
 
 let remembered: ScanHandle | null = null;
@@ -518,6 +547,7 @@ window.addEventListener('keydown', (e) => {
   else if (key === 'PageDown') viewer?.scrollActive(10);
   else if (key === 'PageUp') viewer?.scrollActive(-10);
   else if (key === 'l') setLayout(viewer?.getLayout() === 'row' ? 'focus' : 'row');
+  else if (key === 'n') void togglePanoramic();
   else if (key === 'r') viewer?.reset();
   else if (key === 'f') toggleFullscreen();
   else if (key === 'o') void chooseFolder();

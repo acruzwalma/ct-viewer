@@ -522,9 +522,59 @@ kbd {
   grid-row: 2;
 }
 
-.layout-max {
+.layout-max,
+.layout-panomax {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+
+/* Panoramic across the top, the three slice views in a row beneath it. */
+.pano-pane {
+  display: none;
+}
+
+.layout-pano {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.layout-pano .pano-pane {
+  display: block;
+  grid-column: 1 / span 3;
+  grid-row: 1;
+}
+
+.layout-pano .pane:not(.pano-pane) {
+  grid-row: 2;
+}
+
+.layout-panomax .pane:not(.pano-pane) {
+  display: none;
+}
+
+.layout-panomax .pano-pane {
+  display: block;
+}
+
+.pano-pane {
+  cursor: crosshair;
+}
+
+.pane-select {
+  height: var(--pane-btn);
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(20, 23, 28, 0.55);
+  color: rgba(255, 255, 255, 0.8);
+  font: inherit;
+  font-size: 12px;
+}
+
+.btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 .layout-max .pane:not(.is-focus) {
@@ -570,6 +620,7 @@ kbd {
   top: 8px;
   left: 10px;
   right: calc(2 * var(--pane-btn) + 16px);
+  z-index: 0;
   overflow: hidden;
 }
 

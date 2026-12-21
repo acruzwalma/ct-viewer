@@ -5,7 +5,9 @@ import {
   extractSlice, fullBounds, panePlanes, voxelToPatient, voxelValue,
   type Bounds, type PaneKind, type PanePlane, type Vec3, type Volume,
 } from '../volume';
+import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { Measurements, type MeasureKind, type MeasureSummary, type PaneView } from './measure';
+import { PanoPane } from './panoPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
 
 export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | MeasureKind;
@@ -16,6 +18,7 @@ export interface ViewerEvents {
   onTool(tool: Tool): void;
   onLayout(layout: Layout): void;
   onMeasurements(list: MeasureSummary[]): void;
+  onPanoramic(on: boolean): void;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -121,6 +124,11 @@ export class Viewer {
   private pinch: { pane: Pane; dist: number; mx: number; my: number } | null = null;
   private hover: { pane: Pane; x: number; y: number } | null = null;
   private pressTimer: number | null = null;
+  private panoPane!: PanoPane;
+  private pano: Panorama | null = null;
+  private panoOn = false;
+  private panoMax = false;
+  private panoProgress: (fraction: number | null) => void = () => {};
   private marks = new Measurements(
     () => this.vol,
     () => {
@@ -176,6 +184,25 @@ export class Viewer {
       enlargeBtn.addEventListener('click', () => this.enlarge(pane));
     }
     this.focus = this.active = this.panes[0];
+    this.panoPane = new PanoPane(this.grid, this.renderer, {
+      tool: () => this.tool,
+      crosshair: () => this.cross,
+      navigate: (voxel) => this.moveCross(voxel),
+      invalidate: () => this.invalidate(),
+      tag: (x, y, text) => {
+        this.tag.hidden = text === null;
+        if (text === null) return;
+        this.tag.textContent = text;
+        this.tag.style.left = `${clamp(x + 16, 4, this.stage.clientWidth - 130)}px`;
+        this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
+      },
+      toggleMaximise: () => {
+        this.panoMax = !this.panoMax;
+        this.maximised = null;
+        this.applyLayout();
+      },
+      rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
+    });
     this.applyLayout();
 
     new ResizeObserver(() => {
@@ -191,6 +218,10 @@ export class Viewer {
   setVolume(vol: Volume, window: [number, number]): void {
     this.vol = vol;
     this.marks.clear();
+    this.pano = null;
+    this.panoOn = this.panoMax = false;
+    this.panoPane.setImage(null);
+    this.applyLayout();
     this.box = fullBounds(vol);
     cancelAnimationFrame(this.boxAnim);
     const planes = panePlanes(vol);
@@ -257,6 +288,7 @@ export class Viewer {
   setLayout(layout: Layout): void {
     this.layout = layout;
     this.maximised = null;
+    this.panoOn = this.panoMax = false;
     this.applyLayout();
   }
 
@@ -401,27 +433,88 @@ export class Viewer {
     return this.marks.summary().find((s) => s.id === m.id)!;
   }
 
+  // ---- panoramic ------------------------------------------------------------------------
+
+  isPanoramic(): boolean {
+    return this.panoOn;
+  }
+
+  /**
+   * Shows or hides the panoramic view, building the image the first time. `onProgress` gets a
+   * fraction while building and null when done. Rejects if the arch cannot be found.
+   */
+  async showPanoramic(on: boolean, onProgress: (fraction: number | null) => void): Promise<void> {
+    this.panoProgress = onProgress;
+    if (on && !this.pano) await this.buildPano('standard');
+    if (on && !this.pano) return;
+    this.panoOn = on;
+    this.panoMax = false;
+    this.maximised = null;
+    this.applyLayout();
+  }
+
+  private async buildPano(slab: SlabPreset): Promise<void> {
+    const vol = this.vol;
+    if (!vol) return;
+    this.panoPane.setBusy(true);
+    try {
+      const image = await buildPanorama(vol, slab, (f) => this.panoProgress(f));
+      // The scan may have been replaced while this one was being built.
+      if (this.vol !== vol) return;
+      this.pano = image;
+      this.panoPane.setImage(image);
+    } finally {
+      this.panoProgress(null);
+      this.invalidate();
+    }
+  }
+
+  /** Draws the panoramic's slab on the axial view: its middle line and both edges. */
+  private drawArch(ctx: CanvasRenderingContext2D, p: Pane): void {
+    const view = this.view(p);
+    const lines = this.pano!.outline(view.slice);
+    const stroke = (pts: Float32Array, color: string, width: number, dash: number[]) => {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i += 2) {
+        const [x, y] = view.toScreen(pts[i], pts[i + 1]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    stroke(lines.inner, 'rgba(201,160,255,0.45)', 1, [4, 4]);
+    stroke(lines.outer, 'rgba(201,160,255,0.45)', 1, [4, 4]);
+    stroke(lines.centre, 'rgba(201,160,255,0.95)', 1.5, []);
+    ctx.setLineDash([]);
+  }
+
   // ---- layout ---------------------------------------------------------------------------
 
   private enlarge(p: Pane): void {
+    this.panoMax = false;
     if (this.maximised) this.maximised = null;
-    else if (this.layout === 'focus' && p !== this.focus) this.focus = p;
+    else if (!this.panoOn && this.layout === 'focus' && p !== this.focus) this.focus = p;
     else this.maximised = p;
     this.applyLayout();
   }
 
   private applyLayout(): void {
-    this.grid.className = `panes layout-${this.maximised ? 'max' : this.layout}`;
+    const mode = this.maximised ? 'max' : this.panoOn ? (this.panoMax ? 'panomax' : 'pano') : this.layout;
+    this.grid.className = `panes layout-${mode}`;
     this.grid.dataset.tool = this.tool;
     for (const p of this.panes) {
       p.el.classList.toggle('is-focus', p === (this.maximised ?? this.focus));
-      const state = this.maximised === p ? 'restore' : this.layout === 'focus' && p !== this.focus ? 'swap' : 'max';
+      const state = this.maximised === p ? 'restore' : !this.panoOn && this.layout === 'focus' && p !== this.focus ? 'swap' : 'max';
       p.enlargeBtn.innerHTML = state === 'restore' ? ICON_RESTORE : ICON_EXPAND;
       p.enlargeBtn.title =
         state === 'restore' ? 'Back to all views' : state === 'swap' ? 'Make this the large view' : 'Show only this view';
       p.enlargeBtn.setAttribute('aria-label', p.enlargeBtn.title);
     }
     this.events.onLayout(this.layout);
+    this.events.onPanoramic(this.panoOn);
     this.invalidate();
   }
 
@@ -437,6 +530,8 @@ export class Viewer {
       const r = p.el.getBoundingClientRect();
       p.rect = { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
     }
+    const r = this.panoPane.el.getBoundingClientRect();
+    this.panoPane.rect = { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
   }
 
   // ---- geometry -------------------------------------------------------------------------
@@ -915,6 +1010,9 @@ export class Viewer {
       });
     });
 
+    const panoDraw = this.panoPane.prepare(dpr);
+    if (panoDraw) draws.push(panoDraw);
+
     this.renderer.draw(draws, {
       center: this.center,
       width: this.width,
@@ -927,6 +1025,7 @@ export class Viewer {
       this.drawOverlay(p, dpr);
       this.updateText(p);
     }
+    this.panoPane.overlay(ctx, dpr);
   }
 
   private drawOverlay(p: Pane, dpr: number): void {
@@ -971,6 +1070,7 @@ export class Viewer {
       ctx.globalAlpha = 1;
     }
 
+    if (this.panoOn && this.pano && p.kind === 'axial') this.drawArch(ctx, p);
     this.marks.draw(ctx, this.view(p));
 
     // A ring around the point being read out by a touch long-press, visible past the fingertip.
