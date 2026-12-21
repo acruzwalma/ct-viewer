@@ -18,9 +18,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   point on it to bring every view there.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
+- Cut: draw a line on any view to see the slice through it, standing square to that view, so
+  angled structures such as zygomatic implants appear straight and can be measured at true length.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
-  to or copy as text.
+  to or copy as text. A magnifier appears while a point is placed, and arrow keys nudge it by 0.1 mm.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
@@ -47,7 +49,8 @@ npm run dev
 | `src/viewer/pane3d.ts` | The 3D view: camera, styles, picking a point on the model |
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
-| `src/viewer/measure.ts` | Distance, angle and region measurements: maths, drawing, editing |
+| `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
+| `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder (file-system handle in IndexedDB) |
 | `src/main.ts` | Page wiring: toolbar, menus, progress, messages, shortcuts |
 
@@ -55,7 +58,7 @@ npm run dev
 
 - Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
 - One file per slice; single-file multi-frame scans are not read yet.
-- Slice views are the three standard planes only.
+- A cut stands square to the view it is drawn on; a freely tilted plane is not available.
 - The panoramic has been checked on three real scans from two machines. Implants that angle
   away from the arch (zygomatic, pterygoid) are only partly shown on it; use the slice views. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
@@ -64,7 +67,7 @@ npm run dev
 ## Planned
 
 - 3D: cutting planes, and measuring on the model
-- Oblique slicing and cross-sections along the arch
+- Cross-sections along the arch
 - Intraoral scan overlay
 - Comparing scans of the same patient at different times, aligned and overlaid to show change
 - Viewing the 3D scan in XR glasses

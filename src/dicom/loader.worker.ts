@@ -4,10 +4,11 @@ import { readSource, type FileSource } from './sources';
 
 export type WorkerRequest =
   | { id: number; type: 'header'; src: FileSource }
+  | { id: number; type: 'headers'; srcs: FileSource[] }
   | { id: number; type: 'pixels'; src: FileSource; half: boolean };
 
 export type WorkerResponse =
-  | { id: number; ok: true; header?: SliceHeader | null; pixels?: Int16Array }
+  | { id: number; ok: true; header?: SliceHeader | null; headers?: (SliceHeader | null)[]; pixels?: Int16Array }
   | { id: number; ok: false; error: string };
 
 // Headers are almost always within the first few kilobytes, so avoid reading whole slices to find them.
@@ -27,6 +28,10 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === 'header') {
       scope.postMessage({ id: msg.id, ok: true, header: await header(msg.src) } satisfies WorkerResponse);
+    } else if (msg.type === 'headers') {
+      // A batch at a time: hundreds of tiny reads cost more in messaging than in reading.
+      const headers = await Promise.all(msg.srcs.map((s) => header(s).catch(() => null)));
+      scope.postMessage({ id: msg.id, ok: true, headers } satisfies WorkerResponse);
     } else {
       const pixels = decodeSlice(await readSource(msg.src), msg.half);
       scope.postMessage({ id: msg.id, ok: true, pixels } satisfies WorkerResponse, [pixels.buffer]);

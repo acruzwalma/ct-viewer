@@ -1,42 +1,53 @@
 // Measurements drawn on a slice: distance, angle, and grey-value statistics in an ellipse.
-// Points are stored in the volume's own continuous voxel coordinates (voxel i spans i..i+1),
-// so a measurement stays attached to the anatomy whatever the zoom, pan or layout.
+//
+// Each measurement lives on a plane through the scan (a standard slice or a cut) and stores
+// its points in that plane's own millimetre coordinates. Lengths and angles are therefore
+// plain 2D geometry in real units, whatever the plane's tilt or the zoom on screen.
 
-import type { PaneKind, PanePlane, Vec3, Volume } from '../volume';
+import type { Vec3, Volume } from '../volume';
 
 export type MeasureKind = 'ruler' | 'angle' | 'roi';
+export type PlaneColor = 'axial' | 'coronal' | 'sagittal' | 'cut';
+
+/** A plane through the scan: voxel position = o + a * eu + b * ev, with a and b in millimetres. */
+export interface Frame {
+  /** Identifies the plane; measurements show only on the plane they were drawn on. */
+  key: string;
+  label: string;
+  color: PlaneColor;
+  o: Vec3;
+  eu: Vec3;
+  ev: Vec3;
+  /** What the viewer needs to bring this plane back on screen. */
+  home: unknown;
+}
+
+export type Point = [number, number];
 
 export interface Measurement {
   id: number;
   kind: MeasureKind;
-  /** The view it was drawn in, and the slice of that view it lies on. */
-  plane: PaneKind;
-  u: 0 | 1 | 2;
-  v: 0 | 1 | 2;
-  w: 0 | 1 | 2;
-  slice: number;
+  frame: Frame;
   /** Ruler: two ends. Angle: end, corner, end. Region: two opposite corners of its bounding box. */
-  points: Vec3[];
+  points: Point[];
   /** Label lines, refreshed whenever the points change. */
   text: string[];
 }
 
 /** What the measurement layer needs to know about one view to draw and hit-test in it. */
 export interface PaneView {
-  kind: PaneKind;
-  plane: PanePlane;
-  slice: number;
+  frame: Frame;
   width: number;
   height: number;
-  toScreen(fu: number, fv: number): [number, number];
-  toVoxel(x: number, y: number): [number, number];
+  toScreen(a: number, b: number): [number, number];
+  toPlane(x: number, y: number): Point;
 }
 
 export interface MeasureSummary {
   id: number;
   kind: MeasureKind;
-  plane: PaneKind;
-  slice: number;
+  label: string;
+  color: PlaneColor;
   text: string;
   selected: boolean;
 }
@@ -46,29 +57,49 @@ type Part = number | 'body';
 const COLOR = '#5ce1e6';
 const MIN_DRAG_PX = 4;
 
-export function distanceMm(vol: Volume, a: Vec3, b: Vec3): number {
-  let s = 0;
-  for (let i = 0; i < 3; i++) {
-    const d = (a[i] - b[i]) * vol.spacing[i];
-    s += d * d;
-  }
-  return Math.sqrt(s);
+export function voxelAt(f: Frame, p: Point): Vec3 {
+  return [f.o[0] + p[0] * f.eu[0] + p[1] * f.ev[0], f.o[1] + p[0] * f.eu[1] + p[1] * f.ev[1], f.o[2] + p[0] * f.eu[2] + p[1] * f.ev[2]];
 }
 
-/** Angle at `corner` between the arms to `a` and `b`, in degrees, measured in millimetre space. */
-export function angleDeg(vol: Volume, a: Vec3, corner: Vec3, b: Vec3): number {
-  let dot = 0;
-  let la = 0;
-  let lb = 0;
-  for (let i = 0; i < 3; i++) {
-    const x = (a[i] - corner[i]) * vol.spacing[i];
-    const y = (b[i] - corner[i]) * vol.spacing[i];
-    dot += x * y;
-    la += x * x;
-    lb += y * y;
-  }
+export function distanceMm(a: Point, b: Point): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+/** Angle at `corner` between the arms to `a` and `b`, in degrees. */
+export function angleDeg(a: Point, corner: Point, b: Point): number {
+  const ax = a[0] - corner[0];
+  const ay = a[1] - corner[1];
+  const bx = b[0] - corner[0];
+  const by = b[1] - corner[1];
+  const la = Math.hypot(ax, ay);
+  const lb = Math.hypot(bx, by);
   if (la === 0 || lb === 0) return 0;
-  return (Math.acos(Math.max(-1, Math.min(1, dot / Math.sqrt(la * lb)))) * 180) / Math.PI;
+  return (Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))) * 180) / Math.PI;
+}
+
+/** The scan's value at a continuous voxel position (voxel i spans i..i+1), or NaN outside it. */
+export function valueAt(vol: Volume, p: Vec3): number {
+  const [ni, nj, nk] = vol.dims;
+  const x = p[0] - 0.5;
+  const y = p[1] - 0.5;
+  const z = p[2] - 0.5;
+  if (x < -0.5 || y < -0.5 || z < -0.5 || x > ni - 0.5 || y > nj - 0.5 || z > nk - 0.5) return NaN;
+  const x0 = Math.max(0, Math.min(ni - 1, Math.floor(x)));
+  const y0 = Math.max(0, Math.min(nj - 1, Math.floor(y)));
+  const z0 = Math.max(0, Math.min(nk - 1, Math.floor(z)));
+  const x1 = Math.min(ni - 1, x0 + 1);
+  const y1 = Math.min(nj - 1, y0 + 1);
+  const z1 = Math.min(nk - 1, z0 + 1);
+  const fx = Math.max(0, Math.min(1, x - x0));
+  const fy = Math.max(0, Math.min(1, y - y0));
+  const fz = Math.max(0, Math.min(1, z - z0));
+  const d = vol.data;
+  const at = (i: number, j: number, k: number) => d[i + ni * (j + nj * k)];
+  const c00 = at(x0, y0, z0) * (1 - fx) + at(x1, y0, z0) * fx;
+  const c10 = at(x0, y1, z0) * (1 - fx) + at(x1, y1, z0) * fx;
+  const c01 = at(x0, y0, z1) * (1 - fx) + at(x1, y0, z1) * fx;
+  const c11 = at(x0, y1, z1) * (1 - fx) + at(x1, y1, z1) * fx;
+  return (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz;
 }
 
 export interface RegionStats {
@@ -80,35 +111,36 @@ export interface RegionStats {
   areaMm2: number;
 }
 
-/** Statistics over the voxels whose centres fall inside the ellipse inscribed in the two corners. */
-export function regionStats(vol: Volume, m: Pick<Measurement, 'u' | 'v' | 'w' | 'slice' | 'points'>): RegionStats {
-  const [p0, p1] = m.points;
-  const cu = (p0[m.u] + p1[m.u]) / 2;
-  const cv = (p0[m.v] + p1[m.v]) / 2;
-  const ru = Math.abs(p1[m.u] - p0[m.u]) / 2;
-  const rv = Math.abs(p1[m.v] - p0[m.v]) / 2;
-  const areaMm2 = Math.PI * ru * vol.spacing[m.u] * rv * vol.spacing[m.v];
-  const out: RegionStats = { count: 0, mean: 0, sd: 0, min: 0, max: 0, areaMm2 };
-  if (ru <= 0 || rv <= 0) return out;
-
-  const [ni, nj] = vol.dims;
-  const strides = [1, ni, ni * nj];
-  const base = m.slice * strides[m.w];
-  const u0 = Math.max(0, Math.floor(cu - ru));
-  const u1 = Math.min(vol.dims[m.u] - 1, Math.ceil(cu + ru));
-  const v0 = Math.max(0, Math.floor(cv - rv));
-  const v1 = Math.min(vol.dims[m.v] - 1, Math.ceil(cv + rv));
+/**
+ * Statistics over the ellipse inscribed in two corners. The plane is sampled on a grid one
+ * voxel apart; on a standard slice the samples fall exactly on voxel centres, so the figures
+ * are those of the voxels themselves.
+ */
+export function regionStats(vol: Volume, frame: Frame, points: Point[]): RegionStats {
+  const [p0, p1] = points;
+  const ca = (p0[0] + p1[0]) / 2;
+  const cb = (p0[1] + p1[1]) / 2;
+  const ra = Math.abs(p1[0] - p0[0]) / 2;
+  const rb = Math.abs(p1[1] - p0[1]) / 2;
+  const out: RegionStats = { count: 0, mean: 0, sd: 0, min: 0, max: 0, areaMm2: Math.PI * ra * rb };
+  if (ra <= 0 || rb <= 0) return out;
+  // Millimetres per voxel step along each in-plane direction.
+  const stepA = 1 / Math.hypot(...frame.eu);
+  const stepB = 1 / Math.hypot(...frame.ev);
   let sum = 0;
   let sumSq = 0;
   let min = Infinity;
   let max = -Infinity;
   let count = 0;
-  for (let iv = v0; iv <= v1; iv++) {
-    const dv = (iv + 0.5 - cv) / rv;
-    for (let iu = u0; iu <= u1; iu++) {
-      const du = (iu + 0.5 - cu) / ru;
-      if (du * du + dv * dv > 1) continue;
-      const value = vol.data[base + iu * strides[m.u] + iv * strides[m.v]];
+  for (let j = Math.floor((cb - rb) / stepB); j <= Math.ceil((cb + rb) / stepB); j++) {
+    const b = (j + 0.5) * stepB;
+    const db = (b - cb) / rb;
+    for (let i = Math.floor((ca - ra) / stepA); i <= Math.ceil((ca + ra) / stepA); i++) {
+      const a = (i + 0.5) * stepA;
+      const da = (a - ca) / ra;
+      if (da * da + db * db > 1) continue;
+      const value = valueAt(vol, voxelAt(frame, [a, b]));
+      if (Number.isNaN(value)) continue;
       sum += value;
       sumSq += value * value;
       if (value < min) min = value;
@@ -118,7 +150,7 @@ export function regionStats(vol: Volume, m: Pick<Measurement, 'u' | 'v' | 'w' | 
   }
   if (count === 0) return out;
   const mean = sum / count;
-  return { count, mean, sd: Math.sqrt(Math.max(0, sumSq / count - mean * mean)), min, max, areaMm2 };
+  return { count, mean, sd: Math.sqrt(Math.max(0, sumSq / count - mean * mean)), min: Math.round(min), max: Math.round(max), areaMm2: out.areaMm2 };
 }
 
 function segmentDistance(px: number, py: number, a: [number, number], b: [number, number]): number {
@@ -133,11 +165,15 @@ export class Measurements {
   items: Measurement[] = [];
   selected: number | null = null;
   private nextId = 1;
-  private grab: { m: Measurement; part: Part; last: [number, number]; creating: boolean } | null = null;
+  private grab: { m: Measurement; part: Part; last: Point; creating: boolean } | null = null;
+  /** The point last grabbed on the selected measurement; arrow keys nudge it. */
+  private active: Part = 'body';
   /** An angle whose second arm still follows the pointer, waiting for the click that places it. */
   private pending: Measurement | null = null;
   /** Where the selected measurement's delete button was last drawn. */
   private deleteAt: { id: number; x: number; y: number } | null = null;
+  /** Which view drew that delete button. */
+  private shownIn: PlaneColor | null = null;
 
   constructor(private volume: () => Volume | null, private changed: () => void) {}
 
@@ -145,7 +181,7 @@ export class Measurements {
 
   summary(): MeasureSummary[] {
     return this.items.map((m) => ({
-      id: m.id, kind: m.kind, plane: m.plane, slice: m.slice, text: m.text.join(' · '), selected: m.id === this.selected,
+      id: m.id, kind: m.kind, label: m.frame.label, color: m.frame.color, text: m.text.join(' · '), selected: m.id === this.selected,
     }));
   }
 
@@ -154,25 +190,50 @@ export class Measurements {
   }
 
   private shown(view: PaneView, m: Measurement): boolean {
-    return m.plane === view.kind && m.slice === view.slice;
+    return m.frame.key === view.frame.key;
   }
 
-  private screen(view: PaneView, m: Measurement, p: Vec3): [number, number] {
-    return view.toScreen(p[m.u], p[m.v]);
+  private screen(view: PaneView, _m: Measurement, p: Point): [number, number] {
+    return view.toScreen(p[0], p[1]);
   }
 
   /** The four corners of a region's bounding box, in a fixed order used for its handles. */
-  private corners(m: Measurement): Vec3[] {
+  private corners(m: Measurement): Point[] {
     const [a, b] = m.points;
-    return [0, 1, 2, 3].map((k) => {
-      const c: Vec3 = [...a];
-      c[m.u] = (k === 0 || k === 3 ? a : b)[m.u];
-      c[m.v] = (k < 2 ? a : b)[m.v];
-      return c;
-    });
+    return [0, 1, 2, 3].map((k) => [(k === 0 || k === 3 ? a : b)[0], (k < 2 ? a : b)[1]] as Point);
   }
 
-  private handles(m: Measurement): Vec3[] {
+  /** The point being dragged right now, and the plane it is on, for the magnifier. */
+  dragging(): { key: string; point: Point } | null {
+    const g = this.grab;
+    if (!g || g.part === 'body') return null;
+    const pts = g.m.kind === 'roi' ? this.corners(g.m) : g.m.points;
+    return { key: g.m.frame.key, point: pts[g.part] };
+  }
+
+  /** Moves the selected measurement's last-grabbed point (or all of it) by millimetres in its plane. */
+  nudge(da: number, db: number): boolean {
+    const m = this.selected === null ? undefined : this.get(this.selected);
+    if (!m) return false;
+    const part = this.active;
+    if (part === 'body' || part >= (m.kind === 'roi' ? 4 : m.points.length)) {
+      for (const p of m.points) {
+        p[0] += da;
+        p[1] += db;
+      }
+    } else if (m.kind === 'roi') {
+      m.points[part === 0 || part === 3 ? 0 : 1][0] += da;
+      m.points[part < 2 ? 0 : 1][1] += db;
+    } else {
+      m.points[part][0] += da;
+      m.points[part][1] += db;
+    }
+    this.refresh(m);
+    this.changed();
+    return true;
+  }
+
+  private handles(m: Measurement): Point[] {
     return m.kind === 'roi' ? this.corners(m) : m.points;
   }
 
@@ -208,34 +269,28 @@ export class Measurements {
 
   // ---- editing --------------------------------------------------------------------------
 
-  private point(view: PaneView, x: number, y: number): Vec3 {
-    const [fu, fv] = view.toVoxel(x, y);
-    const p: Vec3 = [0, 0, 0];
-    p[view.plane.u] = fu;
-    p[view.plane.v] = fv;
-    p[view.plane.w] = view.slice + 0.5;
-    return p;
+  private point(view: PaneView, x: number, y: number): Point {
+    return view.toPlane(x, y);
   }
 
   private refresh(m: Measurement): void {
     const vol = this.volume();
     if (!vol) return;
     if (m.kind === 'ruler') {
-      m.text = [`${distanceMm(vol, m.points[0], m.points[1]).toFixed(1)} mm`];
+      m.text = [`${distanceMm(m.points[0], m.points[1]).toFixed(1)} mm`];
     } else if (m.kind === 'angle') {
-      m.text = m.points.length < 3 ? ['…'] : [`${angleDeg(vol, m.points[0], m.points[1], m.points[2]).toFixed(1)}°`];
+      m.text = m.points.length < 3 ? ['…'] : [`${angleDeg(m.points[0], m.points[1], m.points[2]).toFixed(1)}°`];
     } else {
-      const s = regionStats(vol, m);
+      const s = regionStats(vol, m.frame, m.points);
       m.text = s.count
         ? [`Mean ${s.mean.toFixed(0)}  SD ${s.sd.toFixed(0)}`, `${s.areaMm2.toFixed(1)} mm²  ${s.min} to ${s.max}`]
         : [`${s.areaMm2.toFixed(1)} mm²`];
     }
   }
 
-  /** Adds a finished measurement from voxel coordinates; used by tests and scripted input. */
-  add(kind: MeasureKind, view: Pick<PaneView, 'kind' | 'plane' | 'slice'>, points: Vec3[]): Measurement {
-    const { u, v, w } = view.plane;
-    const m: Measurement = { id: this.nextId++, kind, plane: view.kind, u, v, w, slice: view.slice, points, text: [] };
+  /** Adds a finished measurement from points in a plane's millimetre coordinates. */
+  add(kind: MeasureKind, frame: Frame, points: Point[]): Measurement {
+    const m: Measurement = { id: this.nextId++, kind, frame, points, text: [] };
     this.refresh(m);
     this.items.push(m);
     this.selected = m.id;
@@ -253,7 +308,8 @@ export class Measurements {
       this.pending = null;
       m.points[2] = this.point(view, x, y);
       this.refresh(m);
-      this.grab = { m, part: 2, last: view.toVoxel(x, y), creating: false };
+      this.grab = { m, part: 2, last: view.toPlane(x, y), creating: false };
+      this.active = 2;
       this.changed();
       return 'drag';
     }
@@ -265,7 +321,8 @@ export class Measurements {
     }
     if (h) {
       this.selected = h.m.id;
-      this.grab = { m: h.m, part: h.part, last: view.toVoxel(x, y), creating: false };
+      this.active = h.part;
+      this.grab = { m: h.m, part: h.part, last: view.toPlane(x, y), creating: false };
       this.changed();
       return 'drag';
     }
@@ -273,8 +330,9 @@ export class Measurements {
     if (tool) {
       this.cancel();
       const p = this.point(view, x, y);
-      const m = this.add(tool, view, [p, [...p]]);
-      this.grab = { m, part: tool === 'roi' ? 2 : 1, last: view.toVoxel(x, y), creating: true };
+      const m = this.add(tool, view.frame, [p, [...p] as Point]);
+      this.active = tool === 'roi' ? 2 : 1;
+      this.grab = { m, part: this.active, last: view.toPlane(x, y), creating: true };
       return 'drag';
     }
 
@@ -289,19 +347,19 @@ export class Measurements {
     const g = this.grab;
     if (!g) return;
     const m = g.m;
-    const [fu, fv] = view.toVoxel(x, y);
+    const [fu, fv] = view.toPlane(x, y);
     if (g.part === 'body') {
       for (const p of m.points) {
-        p[m.u] += fu - g.last[0];
-        p[m.v] += fv - g.last[1];
+        p[0] += fu - g.last[0];
+        p[1] += fv - g.last[1];
       }
     } else if (m.kind === 'roi') {
-      // Corner k takes its u from the first point for k = 0 or 3, and its v for k < 2.
-      m.points[g.part === 0 || g.part === 3 ? 0 : 1][m.u] = fu;
-      m.points[g.part < 2 ? 0 : 1][m.v] = fv;
+      // Corner k takes its first coordinate from the first point for k = 0 or 3, its second for k < 2.
+      m.points[g.part === 0 || g.part === 3 ? 0 : 1][0] = fu;
+      m.points[g.part < 2 ? 0 : 1][1] = fv;
     } else {
-      m.points[g.part][m.u] = fu;
-      m.points[g.part][m.v] = fv;
+      m.points[g.part][0] = fu;
+      m.points[g.part][1] = fv;
     }
     g.last = [fu, fv];
     this.refresh(m);
@@ -376,7 +434,7 @@ export class Measurements {
 
   /** Draws this view's measurements. The context is already translated and clipped to the view. */
   draw(ctx: CanvasRenderingContext2D, view: PaneView): void {
-    if (this.deleteAt && this.get(this.deleteAt.id)?.plane === view.kind) this.deleteAt = null;
+    if (this.deleteAt && this.shownIn === view.frame.color) this.deleteAt = null;
     for (const m of this.items) {
       if (!this.shown(view, m)) continue;
       const selected = m.id === this.selected;
@@ -466,6 +524,7 @@ export class Measurements {
       const bx = x + w - 12;
       const by = y + h / 2;
       this.deleteAt = { id: m.id, x: bx, y: by };
+      this.shownIn = view.frame.color;
       ctx.strokeStyle = '#ff8787';
       ctx.lineWidth = 1.6;
       ctx.beginPath();

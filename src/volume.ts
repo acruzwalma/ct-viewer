@@ -218,3 +218,22 @@ export function contentBounds(vol: Volume): Bounds {
   }
   return out;
 }
+
+/**
+ * A reduced copy of the slice perpendicular to the i axis, keeping every `step`-th voxel each
+ * way. Reading that slice means jumping through the whole scan, so while it is being scrolled
+ * a coarse copy is shown first and the full one follows when the movement stops.
+ */
+export function extractCoarseAlongI(vol: Volume, index: number, step: number, scratch: Int16Array | null): Slice {
+  const [ni, nj, nk] = vol.dims;
+  const w = Math.floor(nj / step);
+  const h = Math.floor(nk / step);
+  const out = scratch && scratch.length === w * h ? scratch : new Int16Array(w * h);
+  const d = vol.data;
+  let o = 0;
+  for (let k = 0; k < h; k++) {
+    let p = index + ni * nj * (k * step);
+    for (let j = 0; j < w; j++, p += ni * step) out[o++] = d[p];
+  }
+  return { data: out, width: w, height: h };
+}

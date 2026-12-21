@@ -54,24 +54,31 @@ export async function scanStudy(
   let skipped = 0;
   const groups = new Map<string, SliceRef[]>();
 
+  const BATCH = 24;
+  const batches: FileSource[][] = [];
+  for (let i = 0; i < sources.length; i += BATCH) batches.push(sources.slice(i, i + BATCH));
   await Promise.all(
-    sources.map(async (src) => {
-      let header: SliceHeader | null = null;
+    batches.map(async (batch) => {
+      let headers: (SliceHeader | null)[] = [];
       try {
-        header = await pool.header(src);
+        headers = await pool.headers(batch);
       } catch (e) {
         if (e instanceof Cancelled) throw e;
       }
-      onProgress(++done, sources.length);
-      if (!header || header.samplesPerPixel !== 1 || header.frames > 1) {
-        skipped++;
-        return;
-      }
-      const key = [header.seriesUID, header.rows, header.cols, orientationKey(header)].join('|');
-      const location = header.position ? dot(header.position, normalOf(header)) : header.instanceNumber;
-      let list = groups.get(key);
-      if (!list) groups.set(key, (list = []));
-      list.push({ src, header, location });
+      done += batch.length;
+      onProgress(done, sources.length);
+      batch.forEach((src, i) => {
+        const header = headers[i] ?? null;
+        if (!header || header.samplesPerPixel !== 1 || header.frames > 1) {
+          skipped++;
+          return;
+        }
+        const key = [header.seriesUID, header.rows, header.cols, orientationKey(header)].join('|');
+        const location = header.position ? dot(header.position, normalOf(header)) : header.instanceNumber;
+        let list = groups.get(key);
+        if (!list) groups.set(key, (list = []));
+        list.push({ src, header, location });
+      });
     }),
   );
 

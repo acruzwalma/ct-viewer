@@ -524,9 +524,34 @@ kbd {
 
 .layout-max,
 .layout-panomax,
-.layout-threemax {
+.layout-threemax,
+.layout-cutmax {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+
+/* A cut beside the view it was drawn on: two by two. */
+.cut-pane {
+  display: none;
+}
+
+.layout-cut {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.layout-cut .cut-pane {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.layout-cutmax .pane:not(.cut-pane) {
+  display: none;
+}
+
+.layout-cutmax .cut-pane {
+  display: block;
 }
 
 /* 3D on the left, the three slice views stacked beside it. */
@@ -669,7 +694,7 @@ kbd {
 .panes[data-tool='window'] .pane { cursor: default; }
 .panes[data-tool='pan'] .pane { cursor: grab; }
 .panes[data-tool='zoom'] .pane { cursor: zoom-in; }
-.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi']) .pane { cursor: crosshair; }
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='cut']) .pane { cursor: crosshair; }
 
 .pane > * {
   position: absolute;

@@ -6,6 +6,7 @@ import type { WorkerRequest, WorkerResponse } from './loader.worker';
 
 type Job =
   | { type: 'header'; src: FileSource }
+  | { type: 'headers'; srcs: FileSource[] }
   | { type: 'pixels'; src: FileSource; half: boolean };
 
 interface Pending {
@@ -36,6 +37,10 @@ export class WorkerPool {
 
   header(src: FileSource): Promise<SliceHeader | null> {
     return this.run({ type: 'header', src }).then((r) => r.header ?? null);
+  }
+
+  headers(srcs: FileSource[]): Promise<(SliceHeader | null)[]> {
+    return this.run({ type: 'headers', srcs }).then((r) => r.headers ?? []);
   }
 
   pixels(src: FileSource, half: boolean): Promise<Int16Array> {

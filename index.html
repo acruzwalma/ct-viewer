@@ -52,7 +52,7 @@
               <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
             </button>
             <div id="marks-menu" class="menu menu-right" role="menu" hidden>
-              <div class="menu-label">Measurements</div>
+              <div class="menu-label"><span>Measurements</span><span id="marks-voxel"></span></div>
               <div id="marks-list" class="marks-list"></div>
               <div class="menu-sep"></div>
               <button role="menuitem" data-act="copy-marks"><span>Copy all as text</span></button>
@@ -111,6 +111,10 @@
               <span>Zoom</span>
             </button>
             <div class="rail-sep" role="separator"></div>
+            <button class="rail-btn" role="radio" data-tool="cut" title="Cut: draw a line on a view to see the slice through it. Drag its ends to turn or move it (Q)">
+              <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
+              <span>Cut</span>
+            </button>
             <button class="rail-btn" role="radio" data-tool="ruler" title="Distance: drag from one point to the other (D)">
               <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
               <span>Distance</span>
@@ -175,8 +179,10 @@
           <tr><th>Drag a crosshair line</th><td>Move just that plane</td></tr>
           <tr><th>3D (T)</th><td>Drag to turn the model, wheel to zoom, Shift-drag to move it. Click a point on it to bring the slice views there. Right-drag raises or lowers the level shown.</td></tr>
           <tr><th>Panoramic (N)</th><td>Builds a panoramic from the scan. Click a tooth on it to bring all three views there; the wheel zooms it.</td></tr>
+          <tr><th>Cut (Q)</th><td>Draw a line on any view to see the slice through it, standing square to that view. Drag the line’s ends to turn it, or its middle to move it. Measure on the cut as on any view.</td></tr>
           <tr><th>Distance, Region</th><td>Drag to draw. Drag a point to adjust, or the shape to move it.</td></tr>
           <tr><th>Angle</th><td>Drag the first arm into the corner, then click where the second arm ends</td></tr>
+          <tr><th>Arrow keys, with a measurement selected</th><td>Nudge the point last moved by 0.1 mm (Shift: 1 mm). Esc lets go of it.</td></tr>
           <tr><th>Delete or Backspace</th><td>Remove the selected measurement (or use its ✕)</td></tr>
           <tr><th>Right-drag</th><td>Brightness (up/down) and contrast (left/right)</td></tr>
           <tr><th>Shift-drag or middle-drag</th><td>Pan</td></tr>

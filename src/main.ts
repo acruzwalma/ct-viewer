@@ -289,8 +289,7 @@ function updateInfo(): void {
 
 // ---- measurements list ------------------------------------------------------------------
 
-const PLANE_NAMES = { axial: 'Axial', coronal: 'Coronal', sagittal: 'Sagittal' } as const;
-const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419' } as const;
+const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419', cut: '#ffa94d' } as const;
 const KIND_NAMES = { ruler: 'Distance', angle: 'Angle', roi: 'Region' } as const;
 let measurements: MeasureSummary[] = [];
 
@@ -306,17 +305,19 @@ function listMeasurements(list: MeasureSummary[]): void {
   wrap.hidden = list.length === 0;
   if (list.length === 0) $('marks-menu').hidden = true;
   $('marks-count').textContent = String(list.length);
+  // Lengths cannot be truer than the scan's own grain, so say what that is.
+  $('marks-voxel').textContent = volume ? `voxel ${+Math.max(...volume.spacing).toFixed(2)} mm` : '';
   $('marks-list').replaceChildren(
     ...list.map((m) => {
       const row = document.createElement('div');
       row.className = `mark${m.selected ? ' is-selected' : ''}`;
-      row.style.setProperty('--plane', PLANE_COLORS[m.plane]);
+      row.style.setProperty('--plane', PLANE_COLORS[m.color]);
       const go = document.createElement('button');
       go.className = 'mark-go';
       go.title = 'Show this measurement';
       const where = document.createElement('span');
       where.className = 'mark-where';
-      where.textContent = `${KIND_NAMES[m.kind]} · ${PLANE_NAMES[m.plane]} ${m.slice + 1}`;
+      where.textContent = `${KIND_NAMES[m.kind]} · ${m.label}`;
       const value = document.createElement('span');
       value.className = 'mark-value';
       value.textContent = m.text;
@@ -336,7 +337,7 @@ function listMeasurements(list: MeasureSummary[]): void {
 
 function copyMeasurements(): void {
   const text = measurements
-    .map((m) => `${KIND_NAMES[m.kind]}\t${PLANE_NAMES[m.plane]} ${m.slice + 1}\t${m.text}`)
+    .map((m) => `${KIND_NAMES[m.kind]}\t${m.label}\t${m.text}`)
     .join('\n');
   navigator.clipboard.writeText(text).then(
     () => notify(`Copied ${measurements.length} measurement${measurements.length === 1 ? '' : 's'}.`),
@@ -559,7 +560,7 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
   const target = e.target as HTMLElement;
   if (target.tagName === 'SELECT' || target.tagName === 'INPUT') return;
-  const tools: Record<string, Tool> = { c: 'crosshair', s: 'scroll', w: 'window', p: 'pan', z: 'zoom', d: 'ruler', a: 'angle', e: 'roi' };
+  const tools: Record<string, Tool> = { c: 'crosshair', s: 'scroll', w: 'window', p: 'pan', z: 'zoom', d: 'ruler', a: 'angle', e: 'roi', q: 'cut' };
   const flips: Record<string, SwitchId> = { x: 'lines', m: 'smooth', i: 'invert', k: 'link', h: 'privacy' };
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   let handled = true;
@@ -567,8 +568,14 @@ window.addEventListener('keydown', (e) => {
   else if (flips[key]) setSwitch(flips[key], !switches[flips[key]]);
   else if (key >= '1' && key <= '9') applyPreset(Number(key) - 1);
   else if (key === 'Delete' || key === 'Backspace') handled = viewer?.removeSelectedMeasurement() ?? false;
-  else if (key === 'ArrowDown') viewer?.scrollActive(1);
-  else if (key === 'ArrowUp') viewer?.scrollActive(-1);
+  else if (key.startsWith('Arrow')) {
+    // With a measurement selected the arrows nudge its point; otherwise up and down step slices.
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
+    if (dir && viewer?.nudgeMeasurement(dir[0], dir[1], e.shiftKey ? 1 : 0.1)) handled = true;
+    else if (key === 'ArrowDown') viewer?.scrollActive(1);
+    else if (key === 'ArrowUp') viewer?.scrollActive(-1);
+    else handled = false;
+  }
   else if (key === 'PageDown') viewer?.scrollActive(10);
   else if (key === 'PageUp') viewer?.scrollActive(-10);
   else if (key === 'l') setLayout(viewer?.getLayout() === 'row' ? 'focus' : 'row');
