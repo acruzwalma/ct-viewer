@@ -44,7 +44,8 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   background shortly after the 3D view first opens, in about half a second: marks for each jaw are grown through the bone, thickest
   bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
   up with the wrong jaw, “Adjust segmentation” and a click on that piece move it to the other one; Ctrl+Z or Undo
-  takes a click back.
+  takes a click back. The spine and the other bones of the neck are a part of their own, shown
+  with neither jaw, so the back of the upper jaw is clear to look at.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a

@@ -62,7 +62,10 @@ export interface OcclusalPlane {
 export interface JawResponse {
   id: number;
   plane: OcclusalPlane;
-  /** For every voxel: 1 with the lower jaw, 2 with the upper jaw and skull, 0 with neither. */
+  /**
+   * For every voxel: 1 with the lower jaw, 2 with the upper jaw and skull, 3 with the spine and the
+   * other bones of the neck (shown with neither jaw), 0 with nothing.
+   */
   part: Uint8Array;
   ms: number;
 }
@@ -96,6 +99,12 @@ const CORE_DEPTH = 3;
 const GAP = 0.08;
 const MAX_TIP = 0.36;
 const MEETING_STEPS = 6;
+/** The spine is looked for this far (mm) below the bite, this far behind the back teeth, and this far either
+ * side of the middle line of the head. */
+const SPINE_FROM = 10;
+const SPINE_TO = 45;
+const SPINE_BEHIND = [22, 60];
+const SPINE_HALF = 18;
 const CLICK_DEPTH = 3.5;
 const CLICK_BALL = 2.5;
 const CLICK_CLEAR = 3;
@@ -103,7 +112,7 @@ const CLICK_CLEAR = 3;
 interface State {
   init: JawInit;
   dist: Uint8Array;
-  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. */
+  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. 7: the spine. */
   mark: Uint8Array;
   marked: Int32Array;
   plane: OcclusalPlane;
@@ -212,6 +221,41 @@ function prepare(init: JawInit): State {
     const gap = (q: number, r: number) => Math.hypot(centre[2 * q] - centre[2 * r], centre[2 * q + 1] - centre[2 * r + 1]) * mmU;
     for (let q = apex + 1; q < np; q++) arc[q] = arc[q - 1] + gap(q, q - 1);
     for (let q = apex - 1; q >= 0; q--) arc[q] = arc[q + 1] - gap(q, q + 1);
+
+    // The spine: bone in a corridor down the middle of the head, well behind the back teeth and
+    // below the bite. It is marked as a part of its own, so that it grows up to the joint with
+    // the skull and no further, and can be left out of both jaws.
+    let left = apex;
+    let right = apex;
+    for (let q = 0; q < np; q++) {
+      if (Math.abs(arc[q] + TEETH_ARC) < Math.abs(arc[left] + TEETH_ARC)) left = q;
+      if (Math.abs(arc[q] - TEETH_ARC) < Math.abs(arc[right] - TEETH_ARC)) right = q;
+    }
+    const ax = centre[2 * apex];
+    const ay = centre[2 * apex + 1];
+    const mx = (centre[2 * left] + centre[2 * right]) / 2 - ax;
+    const my = (centre[2 * left + 1] + centre[2 * right + 1]) / 2 - ay;
+    const depth = Math.hypot(mx, my);
+    if (depth * mmU > 15) {
+      const bx = mx / depth;
+      const by = my / depth;
+      for (let mm = SPINE_FROM; mm <= SPINE_TO; mm += mmW) {
+        const w = Math.round(bite - (up * mm) / mmW);
+        if (w < 1 || w >= nw - 1) continue;
+        for (let b = 1; b < nv - 1; b++) {
+          for (let a = 1; a < nu - 1; a++) {
+            const back = ((a - ax) * bx + (b - ay) * by - depth) * mmU;
+            if (back < SPINE_BEHIND[0] || back > SPINE_BEHIND[1]) continue;
+            if (Math.abs((a - ax) * by - (b - ay) * bx) * mmU > SPINE_HALF) continue;
+            const p = a * sU + b * sV + w * sW;
+            if (dist[p] >= 2 && !mark[p]) {
+              mark[p] = 7;
+              marked.push(p);
+            }
+          }
+        }
+      }
+    }
 
     // Each place near the curve belongs to the step of the curve nearest it.
     const steps = Math.ceil(TEETH_ARC / STEP_MM) * 2;
@@ -517,7 +561,7 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
   const seed = (p: number) => {
     const m = mark[p];
     if (!m) return;
-    label[p] = ((m - 1) % 2) + 1;
+    label[p] = m === 7 ? 3 : ((m - 1) % 2) + 1;
     // The user's marks go first, so nothing reaches their piece before they do.
     push(p, m > 4 ? CAP : dist[p]);
   };
@@ -569,12 +613,17 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
     if (label[p] && (!label[p + 1] || !label[p - 1] || !label[p + ni] || !label[p - ni] || !label[p + s2] || !label[p - s2])) surface.push(p);
   }
   spread(surface, 6, 2);
-  // Bone still unclaimed is some other bone (the spine, the hyoid): it goes with the skull.
+  // Bone still unclaimed is a piece on its own. Above the bite it goes with the skull; below it,
+  // it is some other bone of the neck (the hyoid, a loose piece of the spine) and goes with those.
   const others: number[] = [];
+  const { axes, up, bite } = s.init;
   for (let p = 0; p < N; p++) {
-    if (label[p] > 2) label[p] = 0;
+    if (label[p] > 4) label[p] = 0;
     else if (dist[p] && !label[p]) {
-      label[p] = 2;
+      const i = p % ni;
+      const j = ((p - i) / ni) % nj;
+      const k = (p - i - ni * j) / s2;
+      label[p] = ([i, j, k][axes[2]] - bite) * up > 0 ? 2 : 3;
       others.push(p);
     }
   }
