@@ -232,6 +232,10 @@ export class Viewer {
   private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3 } | null = null;
   /** The implant the cut view is looking along, if it is. */
   private alongImplant: number | null = null;
+  /** The implant the cross-sections were last brought to. */
+  private sectionsOn: number | null = null;
+  /** Set when the selected implant's label should move to the middle cross-section. */
+  private labelOnSections = false;
   private sizeMenu!: HTMLElement;
   private sizeFor: number | null = null;
   /** Measurements and implants together, as the views see them: one layer drawn over the picture. */
@@ -443,6 +447,8 @@ export class Viewer {
       window: () => [this.center, this.width],
       setWindow: (c, w) => this.setWindow(c, w),
       showLines: () => this.showCross,
+      hasImplants: () => this.implants.items.length > 0,
+      toImplant: () => this.showImplantOnSections(),
       toggleMaximise: () => {
         if (this.justPlaced()) return;
         this.sectionsMax = !this.sectionsMax;
@@ -1018,6 +1024,39 @@ export class Viewer {
   }
 
   /**
+   * Brings the cross-sections to an implant, so the middle one passes through it: the one named,
+   * else the selected one, else (or when already there) the next in turn.
+   */
+  showImplantOnSections(id?: number): void {
+    const items = this.implants.items;
+    if (!items.length || !this.pano || !this.vol) return;
+    let im = id === undefined ? undefined : this.implants.get(id);
+    if (!im) {
+      const chosen = this.implants.selected;
+      const last = items.findIndex((m) => m.id === this.sectionsOn);
+      im = chosen !== null && chosen !== this.sectionsOn ? this.implants.get(chosen) : items[(last + 1) % items.length];
+    }
+    if (!im) return;
+    this.closeSizeMenu();
+    this.sectionsOn = im.id;
+    this.marks.selected = null;
+    this.implants.selected = im.id;
+    if (!this.panoOn || this.panoMax || this.maximised) {
+      this.threeOn = this.threeMax = this.cutOn = this.cutMax = false;
+      this.panoOn = true;
+      this.panoMax = false;
+      this.maximised = null;
+      this.applyLayout();
+    }
+    // The middle of its length: for an implant that leans along the jaw, the one upright slice that shows most of it.
+    this.moveCross(this.voxelOf(im.top.map((v, a) => v + (im!.dir[a] * im!.length) / 2) as Vec3));
+    this.sectionPane.recentre();
+    this.labelOnSections = true;
+    this.events.onMeasurements(this.listed());
+    this.emitContext();
+  }
+
+  /**
    * Shows the cut view along an implant: a slice through its whole length that the wheel turns
    * about it, which is how an implant set at an angle is checked against the bone on every side.
    */
@@ -1112,6 +1151,10 @@ export class Viewer {
     along.textContent = 'View along the implant';
     along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
     along.addEventListener('click', () => this.sizeFor !== null && this.viewAlongImplant(this.sizeFor));
+    const across = el('button', 'implant-along', menu);
+    across.textContent = 'Show on the cross-sections';
+    across.title = 'Brings the cross-sections to this implant, so the middle one passes through it';
+    across.addEventListener('click', () => this.sizeFor !== null && this.showImplantOnSections(this.sizeFor));
     // A press anywhere else puts the menu away.
     document.addEventListener('pointerdown', (ev) => {
       if (!menu.hidden && !menu.contains(ev.target as Node)) this.closeSizeMenu();
@@ -2120,6 +2163,13 @@ export class Viewer {
     const cutDraw = this.cutPane.prepare(dpr);
     if (cutDraw) draws.push(cutDraw);
     draws.push(...this.sectionPane.prepare(dpr));
+    if (this.labelOnSections) {
+      const key = this.sectionPane.middleKey();
+      if (key) {
+        this.implants.focus = key;
+        this.labelOnSections = false;
+      }
+    }
 
     // Magnifier: while a measurement point is dragged, the area around it is drawn again enlarged
     // from the scan itself, so the extra detail is real.

@@ -21,6 +21,10 @@ export interface SectionHost {
   setWindow(center: number, width: number): void;
   showLines(): boolean;
   toggleMaximise(): void;
+  /** True when there is an implant to bring the cross-sections to. */
+  hasImplants(): boolean;
+  /** Brings the cross-sections to the selected implant, or to the next one in turn. */
+  toImplant(): void;
 }
 
 interface Rect {
@@ -90,6 +94,7 @@ const PAD = 6;
 const GAP = 4;
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
 const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>';
+const ICON_IMPLANT = '<svg viewBox="0 0 24 24"><path d="M8 3h8v4l-1 12-3 3-3-3L8 7z"/><path d="M8.3 10h7.4M8.6 14h6.8"/></svg>';
 const MEASURE: Record<string, MeasureKind> = { ruler: 'ruler', angle: 'angle', roi: 'roi' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
@@ -108,6 +113,9 @@ export class SectionPane {
   readonly el: HTMLElement;
   rect: Rect = { x: 0, y: 0, w: 0, h: 0 };
   private title: HTMLElement;
+  private toImplant: HTMLButtonElement;
+  /** Set when the cross-sections must be centred afresh on the crosshair, wherever they are now. */
+  private fresh = false;
   private vol: Volume | null = null;
   private axial: PanePlane | null = null;
   private pano: Panorama | null = null;
@@ -142,7 +150,11 @@ export class SectionPane {
       b.title = title;
       b.setAttribute('aria-label', title);
       b.addEventListener('click', action);
+      return b;
     };
+    this.toImplant = button(ICON_IMPLANT, 'Bring the cross-sections to the implant. With several implants, each click goes to the next one', () => this.host.toImplant());
+    this.toImplant.classList.add('pane-btn-implant');
+    this.toImplant.hidden = true;
     button(ICON_RESET, 'Reset the cross-sections’ zoom and position', () => this.reset());
     button(ICON_EXPAND, 'Show only the cross-sections, or go back', () => this.host.toggleMaximise());
     this.bind();
@@ -175,6 +187,18 @@ export class SectionPane {
   /** The crosshair was moved from another view; the cross-sections follow when next drawn. */
   crossMoved(): void {
     this.stale = true;
+  }
+
+  /** Centres the cross-sections on the crosshair when next drawn, even if it is already on one of them. */
+  recentre(): void {
+    this.fresh = true;
+    this.stale = true;
+    this.host.invalidate();
+  }
+
+  /** The plane shown by the middle cross-section, if there is one. */
+  middleKey(): string | null {
+    return this.cells[this.cells.length >> 1]?.section?.frame.key ?? null;
   }
 
   /** The GPU lost its textures; every picture must be sent again. */
@@ -368,7 +392,8 @@ export class SectionPane {
 
     // If the crosshair is still on one of the planes being shown (it was only moved up or down,
     // say by scrolling the axial view), the same cross-sections stay.
-    let same = this.at !== null && this.cells.some((c) => c.section && this.holds(c.index, point, cross[w]));
+    let same = !this.fresh && this.at !== null && this.cells.some((c) => c.section && this.holds(c.index, point, cross[w]));
+    this.fresh = false;
     if (!same) {
       // Otherwise the middle one becomes the plane that holds the crosshair: start from the
       // nearest part of the jaw and look a little each way for the plane the point lies on.
@@ -740,6 +765,8 @@ export class SectionPane {
     const zoom = Math.abs(this.zoom - 1) > 0.005 ? `  ·  ${this.zoom.toFixed(1)}×` : '';
     const title = this.rect.w < 330 ? 'Cross-sections' : `Cross-sections  ·  ${APART_MM} mm apart  ·  ${THICK_MM} mm thick${zoom}`;
     if (this.title.textContent !== title) this.title.textContent = title;
+    const none = !this.host.hasImplants();
+    if (this.toImplant.hidden !== none) this.toImplant.hidden = none;
     if (!this.cells.length || !this.vol) return;
 
     const height = this.heightOf(this.host.crosshair()[this.axial!.w]);

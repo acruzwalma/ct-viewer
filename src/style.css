@@ -1193,6 +1193,11 @@ kbd {
   padding: 5px 10px;
 }
 
+/* The button that brings the cross-sections to an implant, in the implant's own colour. */
+.pane-btn-implant {
+  color: #ff8cc6;
+}
+
 .dropzone {
   position: absolute;
   inset: 8px;

@@ -35,7 +35,8 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   moves in the directions of the picture it is dragged on (along the jaw on the panoramic, cheek
   to tongue on a cross-section), the round handle at its tip tilts it about its top, and its
   label opens the diameters and lengths. Each implant is an object in the scan, so every view
-  shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A view along
+  shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A button on
+  the cross-sections brings them to the implant, going to the next one with each click. A view along
   the implant, which the wheel turns about it, is there for implants set at an angle.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
