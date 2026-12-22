@@ -1,7 +1,8 @@
 // DICOM header reading and pixel decoding. Runs inside the loader workers.
 
 import * as dicomParser from 'dicom-parser';
-import { compressionName, isUncompressed } from './transferSyntax';
+import { decodeLosslessJpeg } from './jpegLossless';
+import { compressionName, isJpegLossless, isUncompressed } from './transferSyntax';
 
 export interface SliceHeader {
   transferSyntax: string;
@@ -133,12 +134,20 @@ export function readHeader(buffer: ArrayBuffer, complete: boolean): SliceHeader 
  */
 export function decodeSlice(buffer: ArrayBuffer, half: boolean): Int16Array {
   const bytes = new Uint8Array(buffer);
-  const ds = parse(bytes, true);
-  const px = ds?.elements[PIXEL_DATA];
+  let ds = parse(bytes, true);
+  let px = ds?.elements[PIXEL_DATA];
   if (!ds || !px) throw new Error('No image data in file.');
 
   const ts = str(ds, 'x00020010') || '1.2.840.10008.1.2';
-  if (!isUncompressed(ts) || px.hadUndefinedLength || px.length === 0xffffffff) {
+  // JPEG Lossless: the image is wrapped in fragments, which are only listed when the whole file is read.
+  let unpacked: Uint16Array | null = null;
+  if (isJpegLossless(ts)) {
+    ds = parse(bytes, false);
+    px = ds?.elements[PIXEL_DATA];
+    if (!ds || !px?.fragments?.length) throw new Error('No image data in file.');
+    const frame = dicomParser.readEncapsulatedPixelDataFromFragments(ds, px, 0, px.fragments.length);
+    unpacked = decodeLosslessJpeg(frame).samples;
+  } else if (!isUncompressed(ts) || px.hadUndefinedLength || px.length === 0xffffffff) {
     throw new Error(`Compressed scans (${compressionName(ts)}) are not supported yet.`);
   }
 
@@ -152,13 +161,16 @@ export function decodeSlice(buffer: ArrayBuffer, half: boolean): Int16Array {
   const n = rows * cols;
   const out = new Int16Array(n);
 
-  if (bitsAllocated === 16) {
-    if (px.dataOffset + n * 2 > bytes.length) throw new Error('Image data is truncated.');
-    const start = bytes.byteOffset + px.dataOffset;
-    // Typed-array views need even alignment; copy only when the header length is odd.
-    const src = start % 2 === 0
-      ? new Uint16Array(bytes.buffer, start, n)
-      : new Uint16Array(bytes.buffer.slice(start, start + n * 2));
+  if (unpacked && unpacked.length < n) throw new Error('Image data is truncated.');
+  if (bitsAllocated === 16 || (unpacked && bitsAllocated === 8)) {
+    let src: Uint16Array;
+    if (unpacked) src = unpacked;
+    else {
+      if (px.dataOffset + n * 2 > bytes.length) throw new Error('Image data is truncated.');
+      const start = bytes.byteOffset + px.dataOffset;
+      // Typed-array views need even alignment; copy only when the header length is odd.
+      src = start % 2 === 0 ? new Uint16Array(bytes.buffer, start, n) : new Uint16Array(bytes.buffer.slice(start, start + n * 2));
+    }
     if (ts === '1.2.840.10008.1.2.2') {
       for (let i = 0; i < n; i++) src[i] = ((src[i] & 0xff) << 8) | (src[i] >> 8);
     }

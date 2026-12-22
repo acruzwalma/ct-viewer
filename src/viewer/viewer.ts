@@ -901,7 +901,7 @@ export class Viewer {
   cancelMeasurement(): void {
     this.marks.cancel();
     this.closeSizeMenu();
-    this.pane3d.setFixing(false);
+    if (this.pane3d.escape()) return;
     // An implant whose tip has not been clicked yet is dropped; the tool stays for another go.
     if (this.implants.cancel()) return;
     if (this.implants.selected !== null) {
@@ -1139,6 +1139,11 @@ export class Viewer {
     this.closeSizeMenu();
     await this.show3D(true, () => {});
     this.pane3d.lookAlong(im);
+  }
+
+  /** Enter while adjusting the separation of the jaws: does what was painted. False when there is nothing to apply. */
+  applyAdjust(): boolean {
+    return this.pane3d.applyPaint();
   }
 
   /** Sets the angle up to which the abutment angles window shows green. */

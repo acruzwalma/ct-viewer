@@ -21,8 +21,8 @@ export interface JawClick {
   /** The voxel of the reduced copy that was clicked, and the direction of the line of sight there. */
   at: [number, number, number];
   dir: [number, number, number];
-  /** The jaw the clicked piece should join: 1 lower, 2 upper. */
-  to: 1 | 2;
+  /** What the piece there should join: 1 the lower jaw, 2 the upper jaw, 4 nothing (it is removed from both). */
+  to: 1 | 2 | 4;
 }
 
 export interface JawWhere {
@@ -64,7 +64,7 @@ export interface JawResponse {
   plane: OcclusalPlane;
   /**
    * For every voxel: 1 with the lower jaw, 2 with the upper jaw and skull, 3 with the spine and the
-   * other bones of the neck (shown with neither jaw), 0 with nothing.
+   * other bones of the neck (shown with neither jaw), 4 removed by the user, 0 with nothing.
    */
   part: Uint8Array;
   ms: number;
@@ -112,7 +112,7 @@ const CLICK_CLEAR = 3;
 interface State {
   init: JawInit;
   dist: Uint8Array;
-  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. 7: the spine. */
+  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. 7: the spine. (5, 6 and 8 are the user's.) */
   mark: Uint8Array;
   marked: Int32Array;
   plane: OcclusalPlane;
@@ -498,7 +498,7 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
   const around = [1, -1, ni, -ni, s2, -s2];
   const idx = (i: number, j: number, k: number) => i + ni * (j + nj * k);
 
-  // 4. Corrections. Marks 5 and 6 are the user's, for the lower and the upper jaw.
+  // 4. Corrections. Marks 5, 6 and 8 are the user's: for the lower jaw, the upper jaw, and for nothing.
   const mark = clicks.length ? s.mark.slice() : s.mark;
   const extra: number[] = [];
   for (const c of clicks) {
@@ -561,9 +561,9 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
   const seed = (p: number) => {
     const m = mark[p];
     if (!m) return;
-    label[p] = m === 7 ? 3 : ((m - 1) % 2) + 1;
+    label[p] = m === 7 ? 3 : m === 8 ? 4 : ((m - 1) % 2) + 1;
     // The user's marks go first, so nothing reaches their piece before they do.
-    push(p, m > 4 ? CAP : dist[p]);
+    push(p, m === 5 || m === 6 || m === 8 ? CAP : dist[p]);
   };
   for (let q = 0; q < s.marked.length; q++) seed(s.marked[q]);
   for (const p of extra) seed(p);

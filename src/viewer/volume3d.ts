@@ -152,6 +152,8 @@ precision highp float;
 precision highp sampler3D;
 
 uniform sampler3D uVol;
+uniform sampler3D uTint;
+uniform int uTinted;
 uniform vec3 uSize;
 uniform vec3 uVoxel;
 uniform vec3 uEye;
@@ -215,6 +217,8 @@ void main() {
         float facing = max(dot(n, -dir), 0.0);
         float depth = (t - near) / max(far - near, 1e-3);
         vec3 c = uColor * (0.20 + 0.80 * facing) * mix(1.0, 0.72, depth) + pow(facing, 48.0) * 0.16;
+        // The part marked to go is shown in red.
+        if (uTinted == 1) c = mix(c, vec3(1.0, 0.22, 0.2) * (0.35 + 0.65 * facing), 0.8 * texture(uTint, p / uSize).r);
         // Keep the look the same whatever the step size.
         o = 1.0 - pow(1.0 - o, uStep / uRefStep);
         colour += (1.0 - alpha) * o * c;
@@ -262,6 +266,8 @@ export class VolumeRenderer {
   private blitProgram!: WebGLProgram;
   private vao!: WebGLVertexArrayObject;
   private texture: WebGLTexture | null = null;
+  private tint: WebGLTexture | null = null;
+  private tintData: Uint8Array | null = null;
   private target: WebGLTexture | null = null;
   private fbo: WebGLFramebuffer | null = null;
   private targetSize: [number, number] = [0, 0];
@@ -277,9 +283,10 @@ export class VolumeRenderer {
     this.cast = program(gl, FRAG_CAST);
     this.blitProgram = program(gl, FRAG_BLIT);
     this.vao = gl.createVertexArray()!;
-    this.texture = this.target = this.fbo = null;
+    this.texture = this.tint = this.target = this.fbo = null;
     this.targetSize = [0, 0];
     if (this.volume) this.upload(this.volume);
+    if (this.tintData) this.setTint(this.tintData);
   }
 
   setVolume(volume: Volume3D | null): void {
@@ -288,6 +295,26 @@ export class VolumeRenderer {
     this.texture = null;
     this.volume = volume;
     if (volume) this.upload(volume);
+  }
+
+  /**
+   * Marks part of the model to be drawn in red: one value for each voxel of the volume, 0 to 255
+   * for none to full. Null takes the red away.
+   */
+  setTint(mask: Uint8Array | null): void {
+    const gl = this.gl;
+    if (this.tint) gl.deleteTexture(this.tint);
+    this.tint = null;
+    this.tintData = mask;
+    const v = this.volume;
+    if (!mask || !v) return;
+    this.tint = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, this.tint);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, v.dims[0], v.dims[1], v.dims[2], 0, gl.RED, gl.UNSIGNED_BYTE, mask);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+    for (const side of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, side, gl.LINEAR);
+    for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, wrap, gl.CLAMP_TO_EDGE);
   }
 
   private upload(v: Volume3D): void {
@@ -332,6 +359,12 @@ export class VolumeRenderer {
     gl.bindTexture(gl.TEXTURE_3D, this.texture);
     const u = (name: string) => gl.getUniformLocation(this.cast, name);
     gl.uniform1i(u('uVol'), 0);
+    // The second texture must always be a real one; without a tint it is the scan again, unused.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_3D, this.tint ?? this.texture);
+    gl.uniform1i(u('uTint'), 1);
+    gl.uniform1i(u('uTinted'), this.tint ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     gl.uniform3fv(u('uSize'), v.sizeMm);
     gl.uniform3fv(u('uVoxel'), v.voxelMm);
     gl.uniform3fv(u('uEye'), view.eye);

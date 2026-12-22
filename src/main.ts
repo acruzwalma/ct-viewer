@@ -173,7 +173,7 @@ function showTip(): void {
           : 'Click a spot to bring the cross-sections there  ·  wheel steps them along the jaw  ·  Ctrl-wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three' && context.fixingJaws && currentTool === 'crosshair') {
-    text = 'Click any piece that does not belong to this jaw: it moves to the other one  ·  Ctrl+Z takes it back  ·  drag still turns the model  ·  Esc when done';
+    text = 'Right-drag to paint what does not belong (a click is one dab)  ·  the part that will go turns red  ·  Apply or Enter  ·  left-drag turns the model  ·  Ctrl+Z undoes  ·  Esc clears the paint';
   } else if (context.over === 'three' && context.implant && currentTool === 'crosshair') {
     text = 'Drag the implant to slide it across the picture  ·  drag the round handle at its tip to tilt it  ·  turn the model to move it the other way  ·  check it on the cross-sections';
   } else if (context.over === 'three') {
@@ -700,6 +700,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
   const target = e.target as HTMLElement;
+  // Enter applies what has been painted while the separation of the jaws is being adjusted.
+  if (e.key === 'Enter' && target.tagName !== 'BUTTON' && viewer?.applyAdjust()) {
+    e.preventDefault();
+    return;
+  }
   if (target.tagName === 'SELECT' || target.tagName === 'INPUT') return;
   const tools: Record<string, Tool> = { c: 'crosshair', s: 'scroll', w: 'window', p: 'pan', z: 'zoom', d: 'ruler', a: 'angle', e: 'roi', q: 'cut' };
   const flips: Record<string, SwitchId> = { x: 'lines', m: 'smooth', i: 'invert', k: 'link', h: 'privacy' };

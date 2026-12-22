@@ -1383,6 +1383,51 @@ kbd {
   margin-right: 6px;
 }
 
+.pane-adjust {
+  position: absolute;
+  top: calc(var(--pane-btn) + 10px);
+  right: 5px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 7px;
+  background: rgba(20, 23, 28, 0.82);
+  font-size: 12px;
+  pointer-events: auto;
+}
+
+.pane-adjust[hidden] {
+  display: none;
+}
+
+.pane-adjust-note {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.pane-adjust-brush {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+.pane-adjust-brush input {
+  width: 70px;
+}
+
+.pane-adjust [data-act='apply'] {
+  background: var(--accent);
+  color: #0b0d10;
+  font-weight: 600;
+}
+
+.pane-adjust [data-act='apply']:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .pane-seg {
   display: flex;
   gap: 1px;
@@ -1402,6 +1447,10 @@ kbd {
 
 .three-pane.fixing {
   cursor: crosshair;
+}
+
+.pane-adjust [data-act] {
+  margin-right: 0;
 }
 
 .dropzone {

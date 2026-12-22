@@ -61,7 +61,11 @@ const VIEWPOINTS: [string, string, number, number][] = [
   ['I', 'From below', 0, -89],
 ];
 
-type Mode = 'rotate' | 'pan' | 'zoom' | 'level' | 'implant';
+type Mode = 'rotate' | 'pan' | 'zoom' | 'level' | 'implant' | 'paint';
+
+/** A painted stroke is sampled this often along its length and across the brush (pixels), up to this many marks. */
+const PAINT_STEP = 4;
+const PAINT_MOST = 6000;
 
 /** How far the pointer must move (pixels) before a press on an implant counts as dragging it. */
 const DRAG_PX = 3;
@@ -92,6 +96,17 @@ export class Pane3D {
   private partButtons: HTMLElement;
   private fixButton: HTMLButtonElement;
   private undoButton: HTMLButtonElement;
+  private adjustBar!: HTMLElement;
+  private adjustNote!: HTMLElement;
+  private actionSelect!: HTMLSelectElement;
+  private brushInput!: HTMLInputElement;
+  private applyButton!: HTMLButtonElement;
+  /** Brush radius in view pixels, the stroke being painted (view pixels), and where the pointer is. */
+  private brush = 9;
+  private stroke: [number, number][] | null = null;
+  private hoverAt: [number, number] | null = null;
+  /** The red tint on the graphics card: what the paint would take away. */
+  private tinted: Uint8Array | null = null;
   private occlusalButton: HTMLButtonElement;
   private othersButton: HTMLButtonElement;
   /** With one jaw showing: whether the implants in the other jaw are drawn too. The selected one always is. */
@@ -148,15 +163,61 @@ export class Pane3D {
     this.fixButton = child('button', 'pane-btn pane-btn-text', tools);
     this.fixButton.dataset.act = 'fix';
     this.fixButton.textContent = 'Adjust segmentation';
-    this.fixButton.title = 'Adjust the separation of the jaws: click any piece that does not belong to this jaw, and it moves to the other one';
+    this.fixButton.title = 'Adjust the separation of the jaws: paint over anything that does not belong to this jaw, then move it to the other jaw or remove it';
     this.fixButton.hidden = true;
-    this.fixButton.addEventListener('click', () => this.setFixing(!this.fixing));
-    this.undoButton = child('button', 'pane-btn pane-btn-text', tools);
+    // After a mouse click the button lets go of the keyboard, so that Enter applies paint and does not press it again.
+    this.fixButton.addEventListener('click', (ev) => {
+      if (ev.detail > 0) this.fixButton.blur();
+      this.setFixing(!this.fixing);
+    });
+    // What adjusting needs sits in a row of its own under the buttons, and only while adjusting.
+    const adjust = (this.adjustBar = child('div', 'pane-adjust', e));
+    adjust.hidden = true;
+    this.adjustNote = child('span', 'pane-adjust-note', adjust);
+    this.actionSelect = child('select', 'pane-select', adjust);
+    this.actionSelect.dataset.act = 'action';
+    this.actionSelect.title = 'What happens to what you paint';
+    for (const [value, label] of [['move', 'Move to other jaw'], ['remove', 'Remove']]) {
+      const o = child('option', '', this.actionSelect);
+      o.value = value;
+      o.textContent = label;
+    }
+    this.actionSelect.addEventListener('change', () => {
+      // Let go of the keyboard, so that Enter applies and does not open this list again.
+      this.actionSelect.blur();
+      this.jaws.retarget(this.paintTo());
+      this.controls();
+    });
+    const size = child('label', 'pane-adjust-brush', adjust);
+    size.title = 'Brush size';
+    child('span', '', size).textContent = 'Brush';
+    this.brushInput = child('input', '', size);
+    this.brushInput.type = 'range';
+    this.brushInput.min = '3';
+    this.brushInput.max = '24';
+    this.brushInput.value = String(this.brush);
+    this.brushInput.addEventListener('input', () => {
+      this.brush = Number(this.brushInput.value);
+      this.host.invalidate();
+    });
+    this.brushInput.addEventListener('change', () => this.brushInput.blur());
+    this.applyButton = child('button', 'pane-btn pane-btn-text', adjust);
+    this.applyButton.dataset.act = 'apply';
+    this.applyButton.textContent = 'Apply';
+    this.applyButton.title = 'Do it: the red part leaves this jaw (Enter)';
+    this.applyButton.addEventListener('click', (ev) => {
+      if (ev.detail > 0) this.applyButton.blur();
+      this.applyPaint();
+    });
+    this.undoButton = child('button', 'pane-btn pane-btn-text', adjust);
     this.undoButton.dataset.act = 'undo';
     this.undoButton.textContent = 'Undo';
-    this.undoButton.title = 'Take back the last piece moved (Ctrl+Z)';
+    this.undoButton.title = 'Take back the last stroke, or the last change applied (Ctrl+Z)';
     this.undoButton.hidden = true;
-    this.undoButton.addEventListener('click', () => this.undoFix());
+    this.undoButton.addEventListener('click', (ev) => {
+      if (ev.detail > 0) this.undoButton.blur();
+      this.undoFix();
+    });
     this.occlusalButton = child('button', 'pane-btn pane-btn-text', tools);
     this.occlusalButton.dataset.act = 'occlusal';
     this.occlusalButton.textContent = 'Occlusal';
@@ -250,6 +311,9 @@ export class Pane3D {
     this.shown = null;
     this.fixing = false;
     this.along = null;
+    this.stroke = null;
+    this.tinted = null;
+    this.renderer.setTint(null);
     if (this.warm !== null) clearTimeout(this.warm);
     this.warm = null;
     this.controls();
@@ -287,6 +351,9 @@ export class Pane3D {
   setPart(part: JawPart): void {
     if (!this.volume) return;
     this.part = part;
+    // Paint belongs to the jaw it was painted on.
+    this.jaws.discard();
+    this.stroke = null;
     if (part === 'all') this.fixing = false;
     else if (!this.separate()) this.part = 'all';
     this.aim();
@@ -393,17 +460,74 @@ export class Pane3D {
     this.stale = true;
   }
 
-  /** Turns on or off the mode in which a click on the model moves the piece under it to the other jaw. */
+  /** Turns on or off the mode in which painting on the model moves or removes what is painted. */
   setFixing(on: boolean): void {
     on = on && this.part !== 'all' && this.jaws.ready;
     if (on === this.fixing) return;
     this.fixing = on;
+    this.stroke = null;
+    if (!on) this.jaws.discard();
     this.jawsMoved();
   }
 
-  /** Takes back the last piece moved. Returns false when fixing is off or there is nothing to take back. */
+  /** Takes back the last stroke or the last change applied. False when adjusting is off or there is nothing to take back. */
   undoFix(): boolean {
     return this.fixing && this.jaws.undo();
+  }
+
+  /** Does what was painted: the red part leaves this jaw. False when there is nothing ready to apply. */
+  applyPaint(): boolean {
+    return this.fixing && this.jaws.apply();
+  }
+
+  /** Esc while adjusting: first drops paint that has not been applied, then leaves adjusting. True if it did either. */
+  escape(): boolean {
+    if (!this.fixing) return false;
+    if (this.jaws.painted) this.jaws.discard();
+    else this.setFixing(false);
+    return true;
+  }
+
+  /** What painted bone is to join: the other jaw, or nothing. */
+  private paintTo(): 1 | 2 | 4 {
+    return this.actionSelect.value === 'remove' ? 4 : this.part === 'lower' ? 2 : 1;
+  }
+
+  /**
+   * Turns a stroke on the picture into marks on the model: under every part of the brush, the
+   * place where the line of sight first meets what is showing.
+   */
+  private marksUnder(stroke: [number, number][]): { at: Vec3; dir: Vec3; to: 1 | 2 | 4 }[] {
+    const v = this.volume;
+    if (!v) return [];
+    const mm = v.voxelMm;
+    const to = this.paintTo();
+    const r = this.brush;
+    const points: [number, number][] = [stroke[0]];
+    for (let s = 1; s < stroke.length; s++) {
+      const [x0, y0] = stroke[s - 1];
+      const [x1, y1] = stroke[s];
+      const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / PAINT_STEP);
+      for (let q = 1; q <= n; q++) points.push([x0 + ((x1 - x0) * q) / n, y0 + ((y1 - y0) * q) / n]);
+    }
+    const seen = new Set<number>();
+    const marks: { at: Vec3; dir: Vec3; to: 1 | 2 | 4 }[] = [];
+    for (const [px, py] of points) {
+      for (let dy = -r; dy <= r; dy += PAINT_STEP) {
+        for (let dx = -r; dx <= r; dx += PAINT_STEP) {
+          if (dx * dx + dy * dy > r * r || marks.length >= PAINT_MOST) continue;
+          const hit = this.pick(px + dx, py + dy);
+          if (!hit) continue;
+          const at: Vec3 = [Math.floor(hit[0] / mm[0]), Math.floor(hit[1] / mm[1]), Math.floor(hit[2] / mm[2])];
+          const key = at[0] + v.dims[0] * (at[1] + v.dims[1] * at[2]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const d = this.ray(px + dx, py + dy).dir;
+          marks.push({ at, dir: unit([d[0] / mm[0], d[1] / mm[1], d[2] / mm[2]]), to });
+        }
+      }
+    }
+    return marks;
   }
 
   /** Puts the right copy of the scan on the graphics card, and the controls in step with it. */
@@ -414,6 +538,13 @@ export class Pane3D {
       if (data !== this.shown) {
         this.shown = data;
         this.renderer.setVolume(data ? { ...v, data } : v);
+        this.stale = true;
+      }
+      // What the paint would take away is shown in red until it is applied or dropped.
+      const going = this.fixing && this.part !== 'all' ? this.jaws.going(this.part === 'lower' ? 1 : 2) : null;
+      if ((going?.mask ?? null) !== this.tinted) {
+        this.tinted = going?.mask ?? null;
+        this.renderer.setTint(this.tinted);
         this.stale = true;
       }
     }
@@ -435,6 +566,18 @@ export class Pane3D {
     for (const b of this.partButtons.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.part === this.part));
     this.undoButton.hidden = !(this.fixing && this.jaws.corrections > 0);
     this.el.classList.toggle('fixing', this.fixing);
+    this.adjustBar.hidden = !this.fixing;
+    const going = this.fixing && this.part !== 'all' ? this.jaws.going(this.part === 'lower' ? 1 : 2) : null;
+    const removing = this.actionSelect.value === 'remove';
+    this.applyButton.hidden = !this.jaws.painted;
+    this.applyButton.disabled = !going || this.jaws.busy;
+    this.adjustNote.textContent = !this.jaws.painted
+      ? 'Right-drag to paint what does not belong'
+      : !going || this.jaws.busy
+        ? 'Working out what that takes…'
+        : going.mm3 < 0.5
+          ? 'Nothing there to take'
+          : `The red part (${going.mm3 < 100 ? going.mm3.toFixed(0) + ' mm³' : (going.mm3 / 1000).toFixed(1) + ' cm³'}) will be ${removing ? 'removed' : 'moved'}`;
   }
 
   // ---- camera ---------------------------------------------------------------------------
@@ -624,7 +767,7 @@ export class Pane3D {
 
   private bind(): void {
     const e = this.el;
-    const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views');
+    const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views, .pane-adjust');
 
     e.addEventListener('pointerdown', (ev) => {
       if (!this.volume || onControl(ev)) return;
@@ -641,6 +784,7 @@ export class Pane3D {
       const tool = this.host.tool();
       let mode: Mode = tool === 'pan' ? 'pan' : tool === 'zoom' ? 'zoom' : tool === 'window' ? 'level' : 'rotate';
       if (ev.button === 1 || ev.shiftKey) mode = 'pan';
+      else if (this.fixing && this.part !== 'all' && this.jaws.ready && (ev.button === 2 || (ev.button === 0 && ev.altKey))) mode = 'paint';
       else if (ev.button === 2) mode = 'level';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
       // A press on an implant takes hold of it; anywhere else it turns the model as before.
@@ -649,6 +793,7 @@ export class Pane3D {
         mode = 'implant';
         this.held = { part: on.part, top: [...on.implant.top], from: on.part === 'tip' ? tipOf(on.implant) : [...on.implant.top], anchor: [x, y], handle: on.handle, moving: false };
       }
+      if (mode === 'paint') this.stroke = [[x, y]];
       this.drag = { mode, x, y, travelled: 0 };
       ev.preventDefault();
     });
@@ -676,8 +821,18 @@ export class Pane3D {
         const hit = this.pick(x, y);
         if (hit) this.host.aimMm(hit);
       }
+      if (this.fixing) {
+        // The brush is drawn round the pointer, and the stroke under it while painting.
+        this.hoverAt = (ev.target as HTMLElement).closest?.('.pane-tools, .pane-views, .pane-adjust') ? null : [x, y];
+        if (d?.mode === 'paint' && this.stroke) {
+          const last = this.stroke[this.stroke.length - 1];
+          if (Math.hypot(x - last[0], y - last[1]) >= 2) this.stroke.push([x, y]);
+        }
+        this.host.invalidate();
+        if (d?.mode === 'paint') return;
+      }
       if (!d) {
-        const on = !this.fixing && this.host.implantsLoose() && !(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views') ? this.implantAt(x, y) : null;
+        const on = !this.fixing && this.host.implantsLoose() && !(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views, .pane-adjust') ? this.implantAt(x, y) : null;
         const cursor = on ? (on.part === 'tip' ? TURN_CURSOR : 'move') : '';
         if (e.style.cursor !== cursor) e.style.cursor = cursor;
       }
@@ -742,19 +897,24 @@ export class Pane3D {
       this.host.tag(0, 0, null);
       // A press without movement is a click on the model: take the slice views there.
       if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
-        const hit = this.pick(d.x, d.y);
-        if (hit && this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) {
-          // Fixing the separation: the piece under the pointer moves to the other jaw.
-          const mm = this.volume.voxelMm;
-          const dir = this.ray(d.x, d.y).dir;
-          this.jaws.correct({
-            at: [Math.floor(hit[0] / mm[0]), Math.floor(hit[1] / mm[1]), Math.floor(hit[2] / mm[2])],
-            dir: unit([dir[0] / mm[0], dir[1] / mm[1], dir[2] / mm[2]]),
-            to: this.part === 'lower' ? 2 : 1,
-          });
-        } else if (hit) this.host.navigateMm(hit);
+        // While adjusting, a click is one dab of the brush.
+        if (this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) this.jaws.paint(this.marksUnder([[d.x, d.y]]));
+        else {
+          const hit = this.pick(d.x, d.y);
+          if (hit) this.host.navigateMm(hit);
+        }
+      }
+      if (d && d.mode === 'paint' && this.stroke) {
+        if (ev.type === 'pointerup') this.jaws.paint(this.marksUnder(this.stroke));
+        this.stroke = null;
+        this.host.invalidate();
       }
     };
+    e.addEventListener('pointerleave', () => {
+      if (!this.hoverAt) return;
+      this.hoverAt = null;
+      this.host.invalidate();
+    });
     e.addEventListener('pointerup', end);
     e.addEventListener('pointercancel', end);
 
@@ -909,6 +1069,25 @@ export class Pane3D {
     }
     // The toggle is offered only when there is an implant it would bring back.
     if (this.othersButton.hidden !== (elsewhere === 0)) this.othersButton.hidden = elsewhere === 0;
+    if (this.fixing) {
+      // The stroke being painted, and the brush round the pointer.
+      if (this.stroke) {
+        ctx.strokeStyle = 'rgba(255, 170, 60, 0.4)';
+        ctx.lineWidth = this.brush * 2;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.beginPath();
+        this.stroke.forEach(([x, y], q) => (q ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        if (this.stroke.length === 1) ctx.lineTo(this.stroke[0][0] + 0.01, this.stroke[0][1]);
+        ctx.stroke();
+      }
+      if (this.hoverAt) {
+        ctx.strokeStyle = 'rgba(255, 190, 90, 0.95)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(this.hoverAt[0], this.hoverAt[1], this.brush, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
     for (const m of marks) {
       ctx.beginPath();
       ctx.arc(m[0], m[1], 5, 0, Math.PI * 2);

@@ -13,7 +13,14 @@ export class Jaws {
   private worker: Worker | null = null;
   private volume: Volume3D | null = null;
   private part: Uint8Array | null = null;
-  private clicks: JawClick[] = [];
+  /** Changes applied, one group for each time Apply was pressed; and strokes painted since. */
+  private applied: JawClick[][] = [];
+  private strokes: JawClick[][] = [];
+  /** The separation as it would be with the strokes applied. */
+  private preview: Uint8Array | null = null;
+  private previewing = false;
+  private dropped = 0;
+  private leaving: { jaw: 1 | 2; mask: Uint8Array; mm3: number } | null = null;
   private asked = 0;
   private answered = 0;
   private made: { want: JawPart; data: Uint8Array } | null = null;
@@ -39,7 +46,7 @@ export class Jaws {
   }
 
   get corrections(): number {
-    return this.clicks.length;
+    return this.applied.length + this.strokes.length;
   }
 
   start(volume: Volume3D, where: JawWhere): void {
@@ -48,11 +55,20 @@ export class Jaws {
     const worker = (this.worker = new JawWorker());
     worker.onmessage = (e: MessageEvent<JawResponse>) => {
       if (worker !== this.worker || e.data.id < this.asked) return;
-      this.part = e.data.part;
-      this.plane = e.data.plane;
       this.answered = e.data.id;
       this.lastMs = e.data.ms;
-      this.made = null;
+      this.plane = e.data.plane;
+      if (e.data.id <= this.dropped && e.data.id > 0) {
+        // For paint that has since been dropped.
+      } else if (this.previewing && e.data.id > 0) {
+        this.preview = e.data.part;
+        this.leaving = null;
+      } else {
+        this.part = e.data.part;
+        this.preview = null;
+        this.leaving = null;
+        this.made = null;
+      }
       this.onChange();
     };
     const request: JawRequest = {
@@ -69,23 +85,100 @@ export class Jaws {
 
   private send(): void {
     if (!this.worker) return;
-    const request: JawRequest = { type: 'clicks', id: ++this.asked, clicks: this.clicks };
+    const clicks = [...this.applied.flat(), ...this.strokes.flat()];
+    this.previewing = this.strokes.length > 0;
+    const request: JawRequest = { type: 'clicks', id: ++this.asked, clicks };
     this.worker.postMessage(request);
     this.onChange();
   }
 
-  /** Moves the piece that was clicked to the other jaw. */
-  correct(click: JawClick): void {
-    this.clicks.push(click);
+  /** True when something has been painted that has not been applied yet. */
+  get painted(): boolean {
+    return this.strokes.length > 0;
+  }
+
+  /**
+   * Adds a painted stroke: marks saying what the bone under them should join. Nothing changes
+   * yet; the separation is worked out again in the background as a preview, and `going` then
+   * says what would leave the jaw on screen.
+   */
+  paint(stroke: JawClick[]): void {
+    if (!stroke.length) return;
+    this.strokes.push(stroke);
     this.send();
   }
 
-  /** Takes back the last correction. Returns false when there is none. */
+  /** Changes what everything painted so far should join. */
+  retarget(to: JawClick['to']): void {
+    if (!this.strokes.length) return;
+    for (const stroke of this.strokes) for (const c of stroke) c.to = to;
+    this.send();
+  }
+
+  /** Makes the preview the separation in use. False while there is no finished preview. */
+  apply(): boolean {
+    if (!this.preview || !this.strokes.length || this.busy) return false;
+    this.applied.push(this.strokes.flat());
+    this.strokes = [];
+    this.part = this.preview;
+    this.preview = null;
+    this.made = null;
+    this.leaving = null;
+    this.onChange();
+    return true;
+  }
+
+  /** Drops everything painted and not applied. */
+  discard(): void {
+    if (!this.strokes.length) return;
+    this.strokes = [];
+    this.preview = null;
+    this.leaving = null;
+    // An answer still on its way is for paint that is gone.
+    this.dropped = this.asked;
+    this.onChange();
+  }
+
+  /** Takes back the last stroke painted, or failing that the last change applied. False when there is neither. */
   undo(): boolean {
-    if (!this.clicks.length) return false;
-    this.clicks.pop();
+    if (this.strokes.length) {
+      this.strokes.pop();
+      this.preview = null;
+      this.leaving = null;
+      if (this.strokes.length) this.send();
+      else {
+        this.dropped = this.asked;
+        this.onChange();
+      }
+      return true;
+    }
+    if (!this.applied.length) return false;
+    this.applied.pop();
     this.send();
     return true;
+  }
+
+  /**
+   * What the paint would take out of a jaw (1 lower, 2 upper): 255 for each voxel that is in it
+   * now and would not be, else 0; and how much bone that is. Null while there is no preview.
+   */
+  going(jaw: 1 | 2): { mask: Uint8Array; mm3: number } | null {
+    const now = this.part;
+    const then = this.preview;
+    const v = this.volume;
+    if (!now || !then || !v) return null;
+    if (this.leaving?.jaw === jaw) return this.leaving;
+    const mask = new Uint8Array(now.length);
+    const bone = (v.levels.bone + 0.015) * 255;
+    let n = 0;
+    for (let p = 0; p < now.length; p++) {
+      if (now[p] === jaw && then[p] !== jaw) {
+        mask[p] = 255;
+        if (v.data[p] >= bone) n++;
+      }
+    }
+    this.leaving = { jaw, mask, mm3: n * v.voxelMm[0] * v.voxelMm[1] * v.voxelMm[2] };
+    return this.leaving;
   }
 
   /** The part a voxel of the reduced copy belongs to: 1 lower jaw, 2 upper jaw and skull, 0 neither or not known. */
@@ -115,7 +208,12 @@ export class Jaws {
     this.volume = null;
     this.part = null;
     this.plane = null;
-    this.clicks = [];
+    this.applied = [];
+    this.strokes = [];
+    this.preview = null;
+    this.previewing = false;
+    this.dropped = 0;
+    this.leaving = null;
     this.asked = 0;
     this.answered = 0;
     this.made = null;

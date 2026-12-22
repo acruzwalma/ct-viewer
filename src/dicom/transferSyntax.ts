@@ -1,4 +1,5 @@
-// Which DICOM encodings the viewer can decode, and readable names for the ones it cannot.
+// Which DICOM encodings the viewer can decode (uncompressed, and JPEG Lossless), and readable
+// names for the ones it cannot.
 
 const UNCOMPRESSED: Record<string, true> = {
   '1.2.840.10008.1.2': true, // implicit VR little endian
@@ -21,6 +22,16 @@ const COMPRESSION_NAMES: Record<string, string> = {
 
 export function isUncompressed(transferSyntax: string): boolean {
   return UNCOMPRESSED[transferSyntax] === true;
+}
+
+/** JPEG Lossless, in either of its two forms: any predictor, or the first one only. */
+export function isJpegLossless(transferSyntax: string): boolean {
+  return transferSyntax === '1.2.840.10008.1.2.4.57' || transferSyntax === '1.2.840.10008.1.2.4.70';
+}
+
+/** True for the encodings this viewer can read. */
+export function canDecode(transferSyntax: string): boolean {
+  return isUncompressed(transferSyntax) || isJpegLossless(transferSyntax);
 }
 
 export function compressionName(transferSyntax: string): string {

@@ -77,7 +77,7 @@ export const TURN_CURSOR =
   `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-12 -12 24 24"><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#000" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#fff"/></svg>')}") 12 12, grab`;
 const FONT = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
 
-type Part = 'body' | 'tip' | 'turn' | 'menu' | 'delete';
+type Part = 'body' | 'tip' | 'turn' | 'menu' | 'delete' | 'abutment';
 
 export interface ImplantHost {
   spacing(): Vec3 | null;
@@ -273,6 +273,8 @@ export class Implants {
   focus: string | null = null;
   /** Where the selected implant's label was last drawn, by view. */
   private labels = new Map<string, { x: number; y: number; w: number; h: number }>();
+  /** The "+ Abutment" chip under the label of a selected implant that has none, by view. */
+  private adds = new Map<string, { x: number; y: number; w: number; h: number }>();
 
   constructor(private host: ImplantHost) {}
 
@@ -692,6 +694,8 @@ export class Implants {
     if (chosen && label && x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
       return { im: chosen, part: x >= label.x + label.w - 22 ? 'delete' : 'menu' };
     }
+    const more = this.adds.get(view.frame.key);
+    if (chosen && more && x >= more.x && x <= more.x + more.w && y >= more.y && y <= more.y + more.h) return { im: chosen, part: 'abutment' };
     // The selected one first, then the most recently placed.
     const order = [...this.items].reverse().sort((a, b) => Number(b.id === this.selected) - Number(a.id === this.selected));
     for (const im of order) {
@@ -721,6 +725,13 @@ export class Implants {
     const h = this.hit(view, x, y, reach);
     if (h?.part === 'delete') {
       this.remove(h.im.id);
+      return 'done';
+    }
+    if (h?.part === 'abutment') {
+      // One click gives it the standard abutment that fits best, and opens the menu to change it.
+      this.setAbutment(h.im.id, { angle: null });
+      const label = this.labels.get(view.frame.key);
+      if (label) this.host.menu(h.im, (view.left ?? 0) + label.x, (view.top ?? 0) + label.y, (view.top ?? 0) + label.y + label.h);
       return 'done';
     }
     if (h?.part === 'menu') {
@@ -849,6 +860,7 @@ export class Implants {
     this.focus = null;
     this.history = [];
     this.labels.clear();
+    this.adds.clear();
     this.worked.clear();
   }
 
@@ -924,6 +936,7 @@ export class Implants {
   /** Draws where this view's plane cuts each implant. The context is already translated and clipped to the view. */
   draw(ctx: CanvasRenderingContext2D, view: PaneView): void {
     this.labels.delete(view.frame.key);
+    this.adds.delete(view.frame.key);
     const pl = this.plane(view);
     if (!pl || this.items.length === 0) return;
     for (const im of this.items) {
@@ -982,7 +995,7 @@ export class Implants {
       const h = 22;
       // The label and the abutment's lines under it stay clear of the abutment and its path: on
       // the other side of the implant from where the path leads.
-      const block = h + (fit ? 39 : 0);
+      const block = h + (fit ? 39 : placing ? 0 : 25);
       const now = this.abutment(im);
       const upward = !!now && this.project(view, pl, add(im.top, now.dir, 5)).y < this.project(view, pl, im.top).y;
       const x = Math.max(4, Math.min(view.width - w - 26, right + 10));
@@ -1017,6 +1030,25 @@ export class Implants {
       ctx.lineTo(bx - 4, y + h / 2 + 4);
       ctx.stroke();
       this.labels.set(view.frame.key, { x, y, w, h });
+      // With no abutment yet, a chip under the label that adds one.
+      if (!fit) {
+        const word = '+ Abutment';
+        const cw = ctx.measureText(word).width + 14;
+        const cx = Math.max(4, Math.min(view.width - cw - 4, x));
+        const cy = y + h + 3;
+        ctx.fillStyle = 'rgba(10,12,16,0.88)';
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, cw, 20, 5);
+        ctx.fill();
+        ctx.strokeStyle = ABUTMENT_COLOR;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = ABUTMENT_COLOR;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(word, cx + 7, cy + 10.5);
+        this.adds.set(view.frame.key, { x: cx, y: cy, w: cw, h: 20 });
+      }
       // Under it, how well the abutment suits what it is aimed at.
       if (fit) {
         // Two short lines, so the box fits a narrow cross-section.

@@ -43,8 +43,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   turns the view round to look along the same path at the opposing teeth. The two jaws are separated in the
   background shortly after the 3D view first opens, in about half a second: marks for each jaw are grown through the bone, thickest
   bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
-  up with the wrong jaw, “Adjust segmentation” and a click on that piece move it to the other one; Ctrl+Z or Undo
-  takes a click back. The spine and the other bones of the neck are a part of their own, shown
+  up with the wrong jaw, “Adjust segmentation” lets it be painted over (right-drag) and moved to
+  the other jaw, or removed from both (for streaks from metal). What would go is shown in red
+  before anything changes; Apply does it, and Ctrl+Z or Undo takes a stroke or a change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
@@ -123,6 +124,7 @@ npm run dev
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
 | `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
+| `src/dicom/jpegLossless.ts` | Decoder for JPEG Lossless scans |
 | `src/viewer/angles.ts` | The floating window that compares paths of draw |
 | `src/viewer/implant3d.ts` | How an implant and its abutment are drawn on the 3D model: a tapered, threaded metal shape |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
@@ -132,7 +134,10 @@ npm run dev
 
 ## Current limits
 
-- Uncompressed DICOM only (JPEG Lossless, JPEG 2000 and RLE scans are reported, not opened).
+- Uncompressed and JPEG Lossless DICOM are read. JPEG 2000, JPEG-LS, lossy JPEG and RLE scans
+  are reported, not opened. JPEG Lossless is checked against an uncompressed copy of the same
+  scan for both of its forms and all seven predictors; restart intervals and a point transform
+  are handled in the decoder but no test file had them.
 - One file per slice; single-file multi-frame scans are not read yet.
 - A point picked on the 3D model lands on the surface it hits, so the ends of a cut picked there
   should be fine-tuned on the cut view.
@@ -186,5 +191,5 @@ The owner's list of future features, in the order they were asked for:
    remains once a stated amount of alveoplasty has been taken off for the patient's vertical
    dimension of occlusion (VDO)
 
-Smaller ideas, not on that list: a magnifier while picking a cut's ends, compressed DICOM,
+Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.

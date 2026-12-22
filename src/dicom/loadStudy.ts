@@ -2,7 +2,7 @@
 // pixel data read straight into the volume so slices appear while loading continues.
 
 import type { SliceHeader } from './parse';
-import { compressionName, isUncompressed } from './transferSyntax';
+import { canDecode, compressionName } from './transferSyntax';
 import { Cancelled, WorkerPool } from './pool';
 import type { FileSource } from './sources';
 import { cross, dot, type Vec3, type Volume } from '../volume';
@@ -122,10 +122,10 @@ export function loadSeries(series: Series, pool: WorkerPool, opts: LoadOptions):
   const warnings: string[] = [];
   const h = series.header;
 
-  if (!isUncompressed(h.transferSyntax)) {
+  if (!canDecode(h.transferSyntax)) {
     throw new Error(
       `This scan is stored with ${compressionName(h.transferSyntax)} compression, which this viewer cannot open yet. ` +
-        'Re-export it as uncompressed DICOM.',
+        'Re-export it as uncompressed or JPEG Lossless DICOM.',
     );
   }
 
