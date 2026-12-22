@@ -2,7 +2,7 @@
 // user's corrections, and hands the 3D view a copy of the scan with only one part left in it.
 
 import JawWorker from './jaws.worker.ts?worker&inline';
-import type { JawClick, JawRequest, JawResponse, JawWhere } from './jaws.worker';
+import type { JawClick, JawRequest, JawResponse, JawWhere, OcclusalPlane } from './jaws.worker';
 import type { Volume3D } from './volume3d';
 
 export type { JawClick, JawWhere };
@@ -17,6 +17,8 @@ export class Jaws {
   private asked = 0;
   private answered = 0;
   private made: { want: JawPart; data: Uint8Array } | null = null;
+  /** The occlusal plane found with the separation, or null before that. */
+  plane: OcclusalPlane | null = null;
   /** How long the last run took, for the record. */
   lastMs = 0;
 
@@ -47,6 +49,7 @@ export class Jaws {
     worker.onmessage = (e: MessageEvent<JawResponse>) => {
       if (worker !== this.worker || e.data.id < this.asked) return;
       this.part = e.data.part;
+      this.plane = e.data.plane;
       this.answered = e.data.id;
       this.lastMs = e.data.ms;
       this.made = null;
@@ -111,6 +114,7 @@ export class Jaws {
     this.worker = null;
     this.volume = null;
     this.part = null;
+    this.plane = null;
     this.clicks = [];
     this.asked = 0;
     this.answered = 0;

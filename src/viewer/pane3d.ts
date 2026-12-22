@@ -65,6 +65,8 @@ type Mode = 'rotate' | 'pan' | 'zoom' | 'level' | 'implant';
 
 /** How far the pointer must move (pixels) before a press on an implant counts as dragging it. */
 const DRAG_PX = 3;
+/** How far back (mm) the camera sits for the occlusal view, so the whole arch is in the picture. */
+const OCCLUSAL_MM = 170;
 /** How close to the round handle at an implant's tip (pixels) a press takes hold of it. */
 const HANDLE_PX = 11;
 
@@ -90,6 +92,7 @@ export class Pane3D {
   private partButtons: HTMLElement;
   private fixButton: HTMLButtonElement;
   private undoButton: HTMLButtonElement;
+  private occlusalButton: HTMLButtonElement;
   private othersButton: HTMLButtonElement;
   /** With one jaw showing: whether the implants in the other jaw are drawn too. The selected one always is. */
   private others = false;
@@ -101,10 +104,10 @@ export class Pane3D {
   /** True while clicks on the model move pieces from one jaw to the other. */
   fixing = false;
   /**
-   * The implant whose path of draw the view is looking along, until the model is next turned by
-   * hand. While it is set, choosing a jaw keeps the view on that path.
+   * The snapped view in use, until the model is next turned by hand: along an implant's path of
+   * draw, or square onto the occlusal plane. While it is set, choosing a jaw keeps that view.
    */
-  private along: Implant | null = null;
+  private along: Implant | 'occlusal' | null = null;
   /** The wait before the jaws are separated in the background, once the view has first shown. */
   private warm: number | null = null;
   /** The implants as last drawn on the model: outline and tip handle in view pixels, nearest last. */
@@ -154,6 +157,14 @@ export class Pane3D {
     this.undoButton.title = 'Take back the last piece moved (Ctrl+Z)';
     this.undoButton.hidden = true;
     this.undoButton.addEventListener('click', () => this.undoFix());
+    this.occlusalButton = child('button', 'pane-btn pane-btn-text', tools);
+    this.occlusalButton.dataset.act = 'occlusal';
+    this.occlusalButton.textContent = 'Occlusal';
+    this.occlusalButton.hidden = true;
+    this.occlusalButton.addEventListener('click', (ev) => {
+      if (ev.detail > 0) this.occlusalButton.blur();
+      this.lookOcclusal();
+    });
     this.othersButton = child('button', 'pane-btn pane-btn-text', tools);
     this.othersButton.dataset.act = 'others';
     this.othersButton.textContent = 'All implants';
@@ -224,6 +235,7 @@ export class Pane3D {
         this.roll = 0;
         this.along = null;
         this.target = [0, 0, 0];
+        this.controls();
         this.changed();
       });
     }
@@ -262,6 +274,7 @@ export class Pane3D {
     this.distance = this.home;
     this.target = [0, 0, 0];
     this.shift = 0;
+    this.controls();
     this.changed();
   }
 
@@ -276,7 +289,7 @@ export class Pane3D {
     this.part = part;
     if (part === 'all') this.fixing = false;
     else if (!this.separate()) this.part = 'all';
-    if (this.along) this.aim(this.along);
+    this.aim();
     this.jawsMoved();
   }
 
@@ -327,28 +340,56 @@ export class Pane3D {
     this.setPart(this.jawOf(im) === 1 ? 'lower' : 'upper');
   }
 
-  /** Points the camera along an implant's path of draw, facing the biting surface of the jaw that is showing. */
-  private aim(im: Implant): void {
+  /**
+   * Snaps the model square onto the occlusal plane of the jaw that is showing: the lower jaw from
+   * above, the upper from below. Choosing the other jaw from there shows that one the same way.
+   */
+  lookOcclusal(): void {
+    if (this.part === 'all' || !this.jaws.plane) return;
+    this.along = 'occlusal';
+    this.aim();
+    this.jawsMoved();
+  }
+
+  /** Points the camera for the snapped view in use: along a path of draw, or square onto the occlusal plane. */
+  private aim(): void {
     const v = this.volume;
-    if (!v) return;
-    const toPatient = (b: Vec3): Vec3 => add(add(scale(this.axes[0], b[0]), this.axes[1], b[1]), this.axes[2], b[2]);
+    const snap = this.along;
+    if (!v || !snap) return;
+    if (snap === 'occlusal') {
+      const plane = this.jaws.plane;
+      if (!plane || this.part === 'all') return;
+      // The lower jaw is looked at from above, the upper from below, wide enough for the whole arch.
+      this.lookFrom(scale(plane.normal, this.part === 'lower' ? 1 : -1), plane.point, OCCLUSAL_MM, false);
+      return;
+    }
     // For the implant's own jaw the camera sits out along the path, looking back down it. For the
     // opposing jaw it sits behind the implant, looking out along the path at the teeth it meets.
-    const own = this.jawOf(im) === 1 ? 'lower' : 'upper';
-    const out = unit(toPatient(scale(this.host.pathOf(im), this.part === 'all' || this.part === own ? 1 : -1)));
-    // The camera sits out along the path. Straight up or down has no "level", so stop just short.
+    const own = this.jawOf(snap) === 1 ? 'lower' : 'upper';
+    this.lookFrom(scale(this.host.pathOf(snap), this.part === 'all' || this.part === own ? 1 : -1), snap.top, 150, true);
+  }
+
+  /**
+   * Puts the camera out from a place in a given direction (both in block space), looking back at
+   * it. `closer` keeps the camera where it is if it is already nearer than the distance given.
+   */
+  private lookFrom(direction: Vec3, at: Vec3, distance: number, closer: boolean): void {
+    const v = this.volume!;
+    const toPatient = (b: Vec3): Vec3 => add(add(scale(this.axes[0], b[0]), this.axes[1], b[1]), this.axes[2], b[2]);
+    const out = unit(toPatient(direction));
+    // Straight up or down has no "level", so stop just short.
     this.pitch = clamp((Math.asin(clamp(out[2], -1, 1)) * 180) / Math.PI, -89.5, 89.5);
     this.yaw = (Math.atan2(out[0], -out[1]) * 180) / Math.PI;
     this.roll = 0;
     if (Math.abs(out[2]) > 0.7) {
       // Seen from above or below, keep the picture the way the S and I buttons show it, with the
-      // patient's left on the right of the screen, whichever way the path leans.
+      // patient's left on the right of the screen, whichever way the line of sight leans.
       const now = this.frame();
       const want = unit(add([1, 0, 0], now.forward, -now.forward[0]));
       this.roll = (Math.atan2(dot(want, now.up), dot(want, now.right)) * 180) / Math.PI;
     }
-    this.target = toPatient(add(im.top, scale(v.sizeMm, 0.5), -1));
-    this.distance = Math.min(this.distance, 150);
+    this.target = toPatient(add(at, scale(v.sizeMm, 0.5), -1));
+    this.distance = closer ? Math.min(this.distance, distance) : distance;
     this.stale = true;
   }
 
@@ -384,6 +425,12 @@ export class Pane3D {
   private controls(): void {
     const ready = this.part !== 'all' && this.jaws.ready;
     this.fixButton.hidden = !ready;
+    const plane = this.jaws.plane;
+    this.occlusalButton.hidden = !ready || !plane;
+    this.occlusalButton.setAttribute('aria-pressed', String(this.along === 'occlusal'));
+    this.occlusalButton.title = plane?.teeth === false
+      ? 'Look square onto the occlusal plane of this jaw. No teeth of both jaws were found meeting, so the plane is an estimate: the middle of the gap between the jaws.'
+      : 'Look square onto the occlusal plane of this jaw: the flat surface that best fits where the teeth meet';
     this.fixButton.setAttribute('aria-pressed', String(this.fixing));
     for (const b of this.partButtons.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.part === this.part));
     this.undoButton.hidden = !(this.fixing && this.jaws.corrections > 0);
@@ -657,8 +704,11 @@ export class Pane3D {
       d.y = y;
       d.travelled += Math.hypot(dx, dy);
       if (d.mode === 'rotate') {
-        // Turned by hand, the view is no longer the one along a path.
-        this.along = null;
+        // Turned by hand, the view is no longer a snapped one.
+        if (this.along) {
+          this.along = null;
+          this.controls();
+        }
         // With the picture rolled, the drag is read the way it looks on screen.
         const r = (this.roll * Math.PI) / 180;
         this.yaw -= (dx * Math.cos(r) + dy * Math.sin(r)) * 0.4;
@@ -770,7 +820,7 @@ export class Pane3D {
         ? '3D'
         : !this.jaws.ready
           ? '3D  ·  separating the jaws…'
-          : `3D  ·  ${name}${this.jaws.busy ? '  ·  updating…' : ''}`;
+          : `3D  ·  ${name}${this.along === 'occlusal' ? (this.jaws.plane?.teeth === false ? '  ·  occlusal view, plane estimated' : '  ·  occlusal view') : ''}${this.jaws.busy ? '  ·  updating…' : ''}`;
     if (this.title.textContent !== title) this.title.textContent = title;
     const can = !!this.volume && this.host.hasJaws();
     if (this.partButtons.hidden === can) this.partButtons.hidden = !can;

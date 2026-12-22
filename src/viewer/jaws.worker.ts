@@ -47,8 +47,21 @@ export interface JawInit extends JawWhere {
 }
 
 export type JawRequest = JawInit | { type: 'clicks'; id: number; clicks: JawClick[] };
+/**
+ * The occlusal plane: a flat surface through the middle of where the two jaws meet, or of the gap
+ * between them. `point` is a place on it and `normal` its unit normal towards the top of the head,
+ * both in the copy's millimetre space. `teeth` is false when it could not be taken from teeth of
+ * both jaws meeting, and is then only an estimate.
+ */
+export interface OcclusalPlane {
+  point: [number, number, number];
+  normal: [number, number, number];
+  teeth: boolean;
+}
+
 export interface JawResponse {
   id: number;
+  plane: OcclusalPlane;
   /** For every voxel: 1 with the lower jaw, 2 with the upper jaw and skull, 0 with neither. */
   part: Uint8Array;
   ms: number;
@@ -78,6 +91,11 @@ const CORE_FROM = 2;
 const CORE_TO = 6;
 const CORE_DEPTH = 3;
 /** A click looks this far (mm) into the piece, marks a ball this big (mm), and clears crown marks this near (mm). */
+/** For the occlusal plane: this little bone and tooth counts as a gap; the plane may tip this much (a slope);
+ * and this many steps of the curve must have teeth of both jaws meeting for it to count as taken from teeth. */
+const GAP = 0.08;
+const MAX_TIP = 0.36;
+const MEETING_STEPS = 6;
 const CLICK_DEPTH = 3.5;
 const CLICK_BALL = 2.5;
 const CLICK_CLEAR = 3;
@@ -88,6 +106,7 @@ interface State {
   /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. */
   mark: Uint8Array;
   marked: Int32Array;
+  plane: OcclusalPlane;
 }
 
 let state: State | null = null;
@@ -132,6 +151,15 @@ function prepare(init: JawInit): State {
 
   const mark = new Uint8Array(N);
   const marked: number[] = [];
+  // Until something better is found, the occlusal plane is level, at the height of the bite.
+  const along = (u: number, v: number, w: number): [number, number, number] => {
+    const p: [number, number, number] = [0, 0, 0];
+    p[axes[0]] = u;
+    p[axes[1]] = v;
+    p[axes[2]] = w;
+    return p;
+  };
+  let plane: OcclusalPlane = { point: along((nu / 2) * mmU, (nv / 2) * voxelMm[axes[1]], (bite + 0.5) * mmW), normal: along(0, 0, up), teeth: false };
   const lineAt = (w: number) => lines[Math.min(lines.length - 1, Math.max(0, w - w0))];
 
   // 2. Jaw marks.
@@ -190,11 +218,16 @@ function prepare(init: JawInit): State {
     const R = TEETH_BAND / mmU;
     const stepOf = new Int16Array(nu * nv).fill(-1);
     const nearest = new Float32Array(nu * nv).fill(1e9);
+    // Where on the curve each step is: the sum of its points, and how many.
+    const where = new Float32Array(steps * 3);
     for (let q = 0; q < np; q++) {
       if (Math.abs(arc[q]) >= TEETH_ARC) continue;
       const step = Math.min(steps - 1, Math.max(0, Math.floor(arc[q] / STEP_MM) + steps / 2));
       const cu = centre[2 * q];
       const cv = centre[2 * q + 1];
+      where[3 * step] += cu;
+      where[3 * step + 1] += cv;
+      where[3 * step + 2]++;
       for (let b = Math.max(1, Math.floor(cv - R)); b <= Math.min(nv - 2, Math.ceil(cv + R)); b++) {
         for (let a = Math.max(1, Math.floor(cu - R)); a <= Math.min(nu - 2, Math.ceil(cu + R)); a++) {
           const d = (a - cu) * (a - cu) + (b - cv) * (b - cv);
@@ -231,6 +264,9 @@ function prepare(init: JawInit): State {
     // The cost of the surface passing each height of each step: low where there is little in the
     // way, lower still where there is enamel on both sides.
     const cost = new Float32Array(steps * nh);
+    // The same before the reward for enamel is taken off, and how much enamel on both sides each step has.
+    const bare = new Float32Array(steps * nh);
+    const meeting = new Uint8Array(steps);
     const both = new Float32Array(nh);
     const win = Math.round(ENAMEL_MM / mmW);
     for (let step = 0; step < steps; step++) {
@@ -254,6 +290,7 @@ function prepare(init: JawInit): State {
       let most = 0;
       for (let h = 0; h < nh; h++) {
         cost[step * nh + h] /= top;
+        bare[step * nh + h] = cost[step * nh + h];
         let above = 0;
         let below = 0;
         for (let e = 1; e <= win; e++) {
@@ -269,7 +306,10 @@ function prepare(init: JawInit): State {
         both[h] = Math.min(above, below);
         if (both[h] > most) most = both[h];
       }
-      if (most >= ENAMEL_MIN) for (let h = 0; h < nh; h++) cost[step * nh + h] -= (ENAMEL_PULL * both[h]) / most;
+      if (most >= ENAMEL_MIN) {
+        meeting[step] = 1;
+        for (let h = 0; h < nh; h++) cost[step * nh + h] -= (ENAMEL_PULL * both[h]) / most;
+      }
     }
 
     // The cheapest surface whose height changes only gently from one step to the next.
@@ -312,6 +352,71 @@ function prepare(init: JawInit): State {
       h = from[step * nh + h];
     }
 
+    // The occlusal plane: at each step, the middle of the gap between the jaws there (or the
+    // height the teeth meet at, where there is no gap), then the flat surface that best fits
+    // those, leaving out any that lie well off it.
+    const mmV = voxelMm[axes[1]];
+    const us: number[] = [];
+    const vs: number[] = [];
+    const ws: number[] = [];
+    let met = 0;
+    for (let step = 0; step < steps; step++) {
+      const n = where[3 * step + 2];
+      if (!n || cost[step * nh + path[step]] > GATE) continue;
+      let a = path[step];
+      let b = path[step];
+      while (a > 0 && bare[step * nh + a - 1] < GAP) a--;
+      while (b < nh - 1 && bare[step * nh + b + 1] < GAP) b++;
+      // A gap that runs to the edge of what was looked at is open on that side: not a gap between jaws.
+      const mid = bare[step * nh + path[step]] < GAP && a > 0 && b < nh - 1 ? (a + b) / 2 : path[step];
+      us.push((where[3 * step] / n) * mmU);
+      vs.push((where[3 * step + 1] / n) * mmV);
+      ws.push((h0 + mid + 0.5) * mmW);
+      met += meeting[step];
+    }
+    if (ws.length >= 8) {
+      const mean = (x: number[]) => x.reduce((s, q) => s + q, 0) / x.length;
+      const mu = mean(us);
+      const mv = mean(vs);
+      let A = [...ws].sort((x, y) => x - y)[ws.length >> 1];
+      let B = 0;
+      let C = 0;
+      for (let round = 0; round < 6; round++) {
+        const off = ws.map((w, q) => Math.abs(w - (A + B * (us[q] - mu) + C * (vs[q] - mv))));
+        const allow = Math.max(1.5, 2 * [...off].sort((x, y) => x - y)[off.length >> 1]);
+        let n = 0, sx = 0, sy = 0, sw = 0, sxx = 0, sxy = 0, syy = 0, sxw = 0, syw = 0;
+        for (let q = 0; q < ws.length; q++) {
+          if (off[q] > allow) continue;
+          const x = us[q] - mu;
+          const y = vs[q] - mv;
+          n++;
+          sx += x;
+          sy += y;
+          sw += ws[q];
+          sxx += x * x;
+          sxy += x * y;
+          syy += y * y;
+          sxw += x * ws[q];
+          syw += y * ws[q];
+        }
+        if (n < 6) break;
+        const cxx = sxx - (sx * sx) / n;
+        const cxy = sxy - (sx * sy) / n;
+        const cyy = syy - (sy * sy) / n;
+        const det = cxx * cyy - cxy * cxy;
+        if (Math.abs(det) < 1e-6) break;
+        const cxw = sxw - (sx * sw) / n;
+        const cyw = syw - (sy * sw) / n;
+        B = (cxw * cyy - cyw * cxy) / det;
+        C = (cyw * cxx - cxw * cxy) / det;
+        A = (sw - B * sx - C * sy) / n;
+      }
+      // A head is never tipped far in the scanner: a steep fit is a bad one, and level is safer.
+      if (Math.hypot(B, C) > MAX_TIP) B = C = 0;
+      const len = Math.hypot(B, C, 1);
+      plane = { point: along(mu, mv, A), normal: along((-B / len) * up, (-C / len) * up, up / len), teeth: met >= MEETING_STEPS };
+    }
+
     const lo = Math.ceil(CORE_FROM / mmW);
     const hi = Math.floor(CORE_TO / mmW);
     for (let b = 1; b < nv - 1; b++) {
@@ -336,7 +441,7 @@ function prepare(init: JawInit): State {
   }
 
   // The scan itself is not needed again: only the depths and the marks are kept.
-  return { init: { ...init, data: new Uint8Array(0), lines: [] }, dist, mark, marked: Int32Array.from(marked) };
+  return { init: { ...init, data: new Uint8Array(0), lines: [] }, dist, mark, marked: Int32Array.from(marked), plane };
 }
 
 function grow(s: State, clicks: JawClick[]): Uint8Array {
@@ -483,6 +588,6 @@ self.onmessage = (e: MessageEvent<JawRequest>) => {
   if (request.type === 'init') state = prepare(request);
   if (!state) return;
   const part = grow(state, request.type === 'clicks' ? request.clicks : []);
-  const response: JawResponse = { id: request.type === 'clicks' ? request.id : 0, part, ms: Math.round(performance.now() - started) };
+  const response: JawResponse = { id: request.type === 'clicks' ? request.id : 0, plane: state.plane, part, ms: Math.round(performance.now() - started) };
   (self as unknown as Worker).postMessage(response, [part.buffer]);
 };

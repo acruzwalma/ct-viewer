@@ -23,6 +23,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
+- Occlusal view: with one jaw showing, a button snaps the 3D model square onto the occlusal
+  plane, the lower jaw from above and the upper from below. The plane is fitted through the
+  middle of where the jaws meet at each step along the jaw curve (the tooth contacts, or the gap
+  where there are none), leaving out steps that lie well off it. With no teeth of both jaws
+  meeting it is only the middle of the gap, and is labelled as estimated.
 - Abutment angles: a small floating window lists the angle between the selected implant's path
   of draw and each other implant's in the same jaw, and the two furthest apart, live while
   implants and abutments are adjusted. Angles up to a limit the user sets show green, larger
