@@ -2,7 +2,8 @@
 // the slice views (click the model to bring every slice view to that point).
 
 import type { Vec3 } from '../volume';
-import { ABUTMENT_COLOR, hull, IMPLANT_COLOR } from './implants';
+import { drawImplant3D } from './implant3d';
+import { IMPLANT_COLOR, type AbutmentNow, type Implant } from './implants';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
 export interface Host3D {
@@ -17,7 +18,7 @@ export interface Host3D {
   /** Points to mark on the model (block millimetres): a cut's two ends, or the first one picked. */
   cutMarks(): Vec3[];
   /** Implants to draw over the model: each as rings of points round it (block millimetres), top ring first. */
-  implants(): { rings: Vec3[][]; chosen: boolean; text: string; abutment: { body: Vec3[][]; path: Vec3[][]; text: string } | null }[];
+  implants(): { implant: Implant; abutment: AbutmentNow | null; chosen: boolean; text: string }[];
   /** While an implant is being placed, it points at this place on the model under the pointer. */
   aimMm(positionMm: Vec3): void;
   aiming(): boolean;
@@ -461,60 +462,13 @@ export class Pane3D {
     }
     // Implants are drawn over the model, so they show even where bone is in front of them.
     for (const im of this.host.implants()) {
-      const seen = im.rings.map((ring) => ring.map(project));
-      if (seen.some((ring) => ring.some((p) => p === null))) continue;
-      const rings = seen as [number, number][][];
-      const trace = (poly: [number, number][]) => {
-        ctx.beginPath();
-        poly.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-        ctx.closePath();
-      };
-      const body = hull(rings.flat());
-      if (!body.length) continue;
-      trace(body);
-      ctx.fillStyle = 'rgba(255,140,198,0.82)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(70,20,45,0.9)';
-      ctx.lineWidth = im.chosen ? 2 : 1;
-      ctx.stroke();
-      // The top face, lighter, so it reads as a solid and shows which end is which.
-      const top = hull(rings[0]);
-      if (top.length) {
-        trace(top);
-        ctx.fillStyle = 'rgba(255,226,240,0.95)';
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-      if (im.abutment) {
-        // Its abutment, and the path of draw beyond as a see-through column that fades away.
-        const flat = (rings: Vec3[][]) => rings.map((ring) => ring.map(project));
-        const path = flat(im.abutment.path);
-        const solid = flat(im.abutment.body);
-        if (![...path, ...solid].some((ring) => ring.some((p) => p === null))) {
-          const column = path as [number, number][][];
-          const centre = (ring: [number, number][]) => ring.reduce((s, p) => [s[0] + p[0] / ring.length, s[1] + p[1] / ring.length], [0, 0]);
-          const [from, to] = [centre(column[0]), centre(column[1])];
-          const fade = ctx.createLinearGradient(from[0], from[1], to[0], to[1]);
-          fade.addColorStop(0, 'rgba(140,220,255,0.5)');
-          fade.addColorStop(1, 'rgba(140,220,255,0.06)');
-          trace(hull(column.flat()));
-          ctx.fillStyle = fade;
-          ctx.fill();
-          trace(hull((solid as [number, number][][]).flat()));
-          ctx.fillStyle = 'rgba(140,220,255,0.9)';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(10,50,75,0.9)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.fillStyle = ABUTMENT_COLOR;
-        }
-      }
+      const body = drawImplant3D(ctx, project, c.eye, im.implant, im.abutment, im.chosen);
+      if (!body) continue;
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const label = im.abutment ? `${im.text}  ·  ${im.abutment.text}` : im.text;
+      const label = im.abutment ? `${im.text}  ·  ${im.abutment.angle}°` : im.text;
       const w = ctx.measureText(label).width + 12;
       const lx = Math.max(4, Math.min(this.rect.w - w - 4, Math.max(...body.map((p) => p[0])) + 10));
       const ly = Math.max(30, high[1] - 14);

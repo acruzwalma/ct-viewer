@@ -7,7 +7,7 @@ import {
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
-import { ABUTMENT_ANGLES, abutmentRings, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, ringsOf, tipOf, type Implant } from './implants';
+import { ABUTMENT_ANGLES, abutmentRings, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
@@ -484,15 +484,7 @@ export class Viewer {
         if (this.alongImplant !== null) return [];
         return points.map((v) => [v[0] * sp[0], v[1] * sp[1], v[2] * sp[2]] as Vec3);
       },
-      implants: () =>
-        this.implants.items.map((im) => {
-          const now = this.implants.abutment(im);
-          const shape = now ? abutmentRings(im, now, 16) : null;
-          return {
-            rings: ringsOf(im, 0, 20), chosen: im.id === this.implants.selected, text: Implants.sizeText(im),
-            abutment: shape ? { body: shape.body, path: shape.path, text: `${now!.angle}°` } : null,
-          };
-        }),
+      implants: () => this.implants.items.map((im) => ({ implant: im, abutment: this.implants.abutment(im), chosen: im.id === this.implants.selected, text: Implants.sizeText(im) })),
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;

@@ -46,8 +46,10 @@ export interface AbutmentNow {
 export const ABUTMENT_ANGLES = [0, 17, 30, 45, 60];
 export const ABUTMENT_COLOR = '#8cdcff';
 /** Height of the abutment itself, and how far beyond it the path is drawn (mm). */
-const ABUTMENT_MM = 3;
+export const ABUTMENT_MM = 3;
 const PATH_MM = 18;
+/** The abutment's seat: a short straight collar on the implant's top before the bend (mm). */
+export const COLLAR_MM = 0.8;
 /** How far along the path its turn handle sits (mm from the implant's top): near enough to stay in view. */
 const TURN_AT_MM = 11;
 
@@ -62,7 +64,7 @@ export const SAFETY_MM = 1.5;
 const SAFETY_COLOR = '#ffd43b';
 const DEFAULT: [number, number] = [4.0, 10];
 /** The tip narrows to this share of the diameter. */
-const TIP = 0.72;
+export const TIP = 0.72;
 const AROUND = 28;
 /** A second click this close to the first (mm) asks for a standard implant, not a direction. */
 const SAME_SPOT_MM = 2;
@@ -103,14 +105,14 @@ const unit = (a: Vec3): Vec3 => {
 const degrees = (a: Vec3, b: Vec3) => (Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180) / Math.PI;
 
 /** Two directions square to a line and to each other, to measure a turn about it against. */
-function across(line: Vec3): [Vec3, Vec3] {
+export function across(line: Vec3): [Vec3, Vec3] {
   const ref: Vec3 = Math.abs(line[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
   const e1 = unit(cross(line, ref));
   return [e1, cross(line, e1)];
 }
 
 /** A ring of points round a line, at a distance along it. */
-function ring(from: Vec3, line: Vec3, t: number, radius: number, around: number): Vec3[] {
+export function ring(from: Vec3, line: Vec3, t: number, radius: number, around: number): Vec3[] {
   const [e1, e2] = across(line);
   const centre = add(from, line, t);
   const out: Vec3[] = [];
@@ -127,11 +129,15 @@ function ring(from: Vec3, line: Vec3, t: number, radius: number, around: number)
  */
 export function abutmentRings(im: Implant, now: AbutmentNow, around = AROUND): { body: Vec3[][]; path: Vec3[][]; neck: Vec3; end: Vec3 } {
   const r = im.diameter / 2;
+  // It sits flat on the implant's top, as wide as the implant, and only then bends away.
+  const straight: Vec3 = [-im.dir[0], -im.dir[1], -im.dir[2]];
+  const seat = add(im.top, straight, COLLAR_MM);
+  const rise = ABUTMENT_MM - COLLAR_MM;
   return {
-    body: [ring(im.top, now.dir, 0, r, around), ring(im.top, now.dir, ABUTMENT_MM, r * 0.75, around)],
-    path: [ring(im.top, now.dir, ABUTMENT_MM, r * 0.75, around), ring(im.top, now.dir, ABUTMENT_MM + PATH_MM, r * 0.75, around)],
-    neck: add(im.top, now.dir, ABUTMENT_MM),
-    end: add(im.top, now.dir, ABUTMENT_MM + PATH_MM),
+    body: [ring(im.top, straight, 0, r, around), ring(im.top, straight, COLLAR_MM, r, around), ring(seat, now.dir, rise, r * 0.75, around)],
+    path: [ring(seat, now.dir, rise, r * 0.75, around), ring(seat, now.dir, rise + PATH_MM, r * 0.75, around)],
+    neck: add(seat, now.dir, rise),
+    end: add(seat, now.dir, rise + PATH_MM),
   };
 }
 
@@ -245,9 +251,11 @@ export class Implants {
       if (leader) want = leader.dir;
       else aim = 'upright';
     }
+    // The path leaves from the top of the abutment's seat, just above the implant.
+    const seat = add(im.top, straight, COLLAR_MM);
     if (aim === 'teeth') {
       target = this.host.teeth(im.top);
-      const to = target ? add(target, im.top, -1) : null;
+      const to = target ? add(target, seat, -1) : null;
       if (to && Math.hypot(...to) > 1) want = unit(to);
       else {
         aim = 'upright';
@@ -266,7 +274,7 @@ export class Implants {
     const dir = unit(add(add([straight[0] * Math.cos(bend), straight[1] * Math.cos(bend), straight[2] * Math.cos(bend)], e1, Math.cos(turn) * Math.sin(bend)), e2, Math.sin(turn) * Math.sin(bend)));
     let miss: number | null = null;
     if (target) {
-      const to = add(target, im.top, -1);
+      const to = add(target, seat, -1);
       miss = Math.hypot(...add(to, dir, -dot(to, dir)));
     }
     const now: AbutmentNow = { angle, dir, off: degrees(dir, want), miss, target, aim };
@@ -324,8 +332,8 @@ export class Implants {
   private turnHandle(view: PaneView, pl: Plane, im: Implant): { x: number; y: number; off: number } | null {
     const now = this.abutment(im);
     if (!now) return null;
-    const at = this.project(view, pl, add(im.top, now.dir, TURN_AT_MM));
-    return Math.abs(at.off) <= (im.diameter / 2) * 0.75 + 0.3 ? at : null;
+    const at = this.project(view, pl, add(add(im.top, im.dir, -COLLAR_MM), now.dir, TURN_AT_MM - COLLAR_MM));
+    return Math.abs(at.off) <= Math.min(1.05, (im.diameter / 2) * 0.75 + 0.3) ? at : null;
   }
 
   // ---- placing: the top, then the tip ---------------------------------------------------
@@ -491,7 +499,8 @@ export class Implants {
   /** The tip's handle in a view, shown where the plane passes through the tip. */
   private tipHandle(view: PaneView, pl: Plane, im: Implant): { x: number; y: number; off: number } | null {
     const at = this.project(view, pl, tipOf(im));
-    return Math.abs(at.off) <= (im.diameter / 2) * TIP + 0.3 ? at : null;
+    // Only where the plane passes close to the middle of the tip, so side-by-side slices do not all show it.
+    return Math.abs(at.off) <= Math.min(1.05, (im.diameter / 2) * TIP + 0.3) ? at : null;
   }
 
   /** Draws the tilt handle: a ring with a turning arrow, so it reads as "this end swings". */
@@ -759,15 +768,17 @@ export class Implants {
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
+      if (body.length) {
+        trace(body);
+        ctx.fillStyle = 'rgba(255,140,198,0.26)';
+        ctx.fill();
+        ctx.strokeStyle = IMPLANT_COLOR;
+        ctx.lineWidth = chosen ? 2 : 1.5;
+        ctx.stroke();
+      }
+      // The abutment goes on after the implant, so it sits on the implant's top edge with no seam.
       this.drawAbutment(ctx, view, pl, im, chosen);
-      if (!body.length) continue;
-      trace(body);
-      ctx.fillStyle = 'rgba(255,140,198,0.26)';
-      ctx.fill();
-      ctx.strokeStyle = IMPLANT_COLOR;
-      ctx.lineWidth = chosen ? 2 : 1.5;
-      ctx.stroke();
-      if (!chosen) continue;
+      if (!body.length || !chosen) continue;
 
       const placing = this.pending?.im === im;
       const tip = placing ? null : this.tipHandle(view, pl, im);
@@ -776,14 +787,21 @@ export class Implants {
       if (view.frame.key !== this.focus) continue;
       // Its size, which opens the size menu, and a cross to remove it: beside its topmost point.
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
+      const low = body.reduce((best, p) => (p[1] > best[1] ? p : best));
       const right = Math.max(...body.map((p) => p[0]));
       const text = Implants.sizeText(im);
+      const fit = this.abutmentLines(im);
       ctx.font = FONT;
       // While it is still being placed the label only says the size.
       const w = ctx.measureText(text).width + 12 + (placing ? 0 : 16 + 22);
       const h = 22;
+      // The label and the abutment's lines under it stay clear of the abutment and its path: on
+      // the other side of the implant from where the path leads.
+      const block = h + (fit ? 39 : 0);
+      const now = this.abutment(im);
+      const upward = !!now && this.project(view, pl, add(im.top, now.dir, 5)).y < this.project(view, pl, im.top).y;
       const x = Math.max(4, Math.min(view.width - w - 26, right + 10));
-      const y = Math.max(28, Math.min(view.height - h - 24, high[1] - h - 12));
+      const y = Math.max(28, Math.min(view.height - block - 24, upward ? low[1] + 14 : high[1] - block - 12));
       ctx.fillStyle = 'rgba(10,12,16,0.88)';
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, 5);
@@ -815,7 +833,6 @@ export class Implants {
       ctx.stroke();
       this.labels.set(view.frame.key, { x, y, w, h });
       // Under it, how well the abutment suits what it is aimed at.
-      const fit = this.abutmentLines(im);
       if (fit) {
         // Two short lines, so the box fits a narrow cross-section.
         ctx.font = FONT;

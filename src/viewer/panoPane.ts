@@ -438,7 +438,18 @@ export class PanoPane {
         quad(n, e, im.radius * 0.75, im.radius * 0.75);
         ctx.fillStyle = fade;
         ctx.fill();
-        quad(a, n, im.radius, im.radius * 0.75);
+        // The abutment sits flat on the implant's top, as wide as the implant, and narrows to its path.
+        const side = uy * -(e[1] - n[1]) + -ux * (e[0] - n[0]) < 0 ? -1 : 1;
+        const l = Math.hypot(e[0] - n[0], e[1] - n[1]) || 1;
+        const px = ((-(e[1] - n[1]) / l) * side * im.radius * 0.75) * this.scale();
+        const py = (((e[0] - n[0]) / l) * side * im.radius * 0.75) * this.scale();
+        const r = im.radius * this.scale();
+        ctx.beginPath();
+        ctx.moveTo(a[0] + uy * r, a[1] - ux * r);
+        ctx.lineTo(n[0] + px, n[1] + py);
+        ctx.lineTo(n[0] - px, n[1] - py);
+        ctx.lineTo(a[0] - uy * r, a[1] + ux * r);
+        ctx.closePath();
         ctx.fillStyle = 'rgba(140,220,255,0.45)';
         ctx.fill();
         ctx.strokeStyle = ABUTMENT_COLOR;

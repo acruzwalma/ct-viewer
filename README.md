@@ -97,6 +97,7 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
+| `src/viewer/implant3d.ts` | How an implant and its abutment are drawn on the 3D model: a tapered, threaded metal shape |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |
 | `vite.config.ts` | Folds each build into one file and writes the office copy's security policy |
@@ -141,6 +142,9 @@ The owner's list of future features, in the order they were asked for:
 7. 3D: separating the mandible from the rest of the skull automatically
 8. Implant outline placed by hand: built (see above). It is stored as a 3D object (position,
    direction, diameter, length) so that items 1, 3 and 5 can build on it
+9. Segmenting out the teeth, then working out the ideal positions for implants in the bone that
+   remains once a stated amount of alveoplasty has been taken off for the patient's vertical
+   dimension of occlusion (VDO)
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
