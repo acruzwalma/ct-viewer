@@ -7,7 +7,7 @@ import {
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
-import { DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, ringsOf, tipOf, type Implant } from './implants';
+import { ABUTMENT_ANGLES, abutmentRings, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, ringsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
@@ -107,6 +107,8 @@ const LOUPE_ZOOM = 3;
 const MEASURE_TOOLS: Record<string, MeasureKind> = { ruler: 'ruler', angle: 'angle', roi: 'roi' };
 /** Implants share the measurement list; their ids there start here. */
 const IMPLANT_IDS = 1_000_000;
+/** How far from the bite, into a jaw, the middle of its crowns is taken to be (mm). */
+const CROWN_MM = 3.5;
 
 interface Drag {
   pane: Pane;
@@ -206,6 +208,7 @@ export class Viewer {
   private implants = new Implants({
     spacing: () => this.vol?.spacing ?? null,
     apical: (top) => this.apical(top),
+    teeth: (top) => this.teethPoint(top),
     changed: (moving) => {
       this.followImplant(moving);
       if (this.sizeFor !== null && this.sizeFor !== this.implants.selected) this.closeSizeMenu();
@@ -481,7 +484,15 @@ export class Viewer {
         if (this.alongImplant !== null) return [];
         return points.map((v) => [v[0] * sp[0], v[1] * sp[1], v[2] * sp[2]] as Vec3);
       },
-      implants: () => this.implants.items.map((im) => ({ rings: ringsOf(im, 0, 20), chosen: im.id === this.implants.selected, text: Implants.sizeText(im) })),
+      implants: () =>
+        this.implants.items.map((im) => {
+          const now = this.implants.abutment(im);
+          const shape = now ? abutmentRings(im, now, 16) : null;
+          return {
+            rings: ringsOf(im, 0, 20), chosen: im.id === this.implants.selected, text: Implants.sizeText(im),
+            abutment: shape ? { body: shape.body, path: shape.path, text: `${now!.angle}°` } : null,
+          };
+        }),
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -796,7 +807,8 @@ export class Viewer {
   /** Measurements, then implants, as one list for the top bar. */
   private listed(): MeasureSummary[] {
     const implants: MeasureSummary[] = this.implants.items.map((im) => ({
-      id: IMPLANT_IDS + im.id, kind: 'implant', label: `No. ${im.id}`, color: 'implant', text: Implants.sizeText(im), selected: im.id === this.implants.selected,
+      id: IMPLANT_IDS + im.id, kind: 'implant', label: `No. ${im.id}`, color: 'implant', selected: im.id === this.implants.selected,
+      text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : ''),
     }));
     return [...this.marks.summary(), ...implants];
   }
@@ -945,6 +957,25 @@ export class Viewer {
     return dir;
   }
 
+  /**
+   * The middle of the teeth beside an implant's top: the point of the jaw's curve at that place
+   * along the arch, at the height of the crowns on the implant's side of the bite. This is where
+   * a screw channel should come out through a back tooth; it is an estimate from the curve the
+   * panoramic found, good to a millimetre or two where there are teeth to follow.
+   */
+  private teethPoint(top: Vec3): Vec3 | null {
+    if (!this.pano || !this.vol) return null;
+    const { w, flipW } = this.panes[0].plane!;
+    const sp = this.vol.spacing;
+    const up = flipW ? 1 : -1;
+    const bite = this.pano.biteSlice;
+    const above = (top[w] / sp[w] - 0.5 - bite) * up > 0;
+    const level = bite + (above ? up : -up) * (CROWN_MM / sp[w]);
+    const spot = this.panoSpot(top);
+    const [first, step] = this.panoRows(spot.col);
+    return this.panoPlace(spot.col, (level - first) / step + 0.5, 0);
+  }
+
   /** The voxel that holds a place in the scan given in millimetres. */
   private voxelOf(mm: Vec3): Vec3 {
     const { spacing, dims } = this.vol!;
@@ -952,12 +983,17 @@ export class Viewer {
   }
 
   /** Each implant's two ends as voxels, for the panoramic. */
-  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean }[] {
+  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[] {
     if (!this.vol) return [];
-    return this.implants.items.map((im) => ({
-      id: im.id, top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
-      chosen: im.id === this.implants.selected, placing: this.implants.placing() && im.id === this.implants.selected,
-    }));
+    return this.implants.items.map((im) => {
+      const now = this.implants.abutment(im);
+      const shape = now ? abutmentRings(im, now, 4) : null;
+      return {
+        id: im.id, top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
+        chosen: im.id === this.implants.selected, placing: this.implants.placing() && im.id === this.implants.selected,
+        abutment: shape ? { neck: this.voxelOf(shape.neck), end: this.voxelOf(shape.end) } : null,
+      };
+    });
   }
 
   /** How the panoramic's rows count through the axial slices at a column: the slice of row 0, and the step per row. */
@@ -1048,8 +1084,10 @@ export class Viewer {
       this.maximised = null;
       this.applyLayout();
     }
-    // The middle of its length: for an implant that leans along the jaw, the one upright slice that shows most of it.
-    this.moveCross(this.voxelOf(im.top.map((v, a) => v + (im!.dir[a] * im!.length) / 2) as Vec3));
+    // The middle of its length: for an implant that leans along the jaw, the one upright slice that
+    // shows most of it. With an abutment, its top instead, where the abutment and its path are.
+    const along = im.abutment ? 0 : im.length / 2;
+    this.moveCross(this.voxelOf(im.top.map((v, a) => v + im!.dir[a] * along) as Vec3));
     this.sectionPane.recentre();
     this.labelOnSections = true;
     this.events.onMeasurements(this.listed());
@@ -1147,6 +1185,39 @@ export class Viewer {
     row('Diameter', DIAMETERS, 'd');
     row('Length', LENGTHS, 'l');
     row('Longer', LONG_LENGTHS, 'l');
+    // The abutment: none, the standard angle that fits best, or one chosen by hand.
+    const chips = (name: string, cls: string, items: [string, string, () => void][]) => {
+      const r = el('div', `implant-row ${cls}`, menu);
+      el('span', 'implant-name', r).textContent = name;
+      for (const [label, key, act] of items) {
+        const b = el('button', 'implant-chip implant-blue', r);
+        b.textContent = label;
+        b.dataset.k = key;
+        b.addEventListener('click', () => {
+          if (this.sizeFor === null) return;
+          act();
+          this.markSizes();
+        });
+      }
+    };
+    chips('Abutment', 'implant-abutment', [
+      ['None', 'none', () => this.implants.setAbutment(this.sizeFor!, 'none')],
+      ['Best fit', 'best', () => this.implants.setAbutment(this.sizeFor!, { angle: null })],
+      ...ABUTMENT_ANGLES.map((a): [string, string, () => void] => [`${a}°`, String(a), () => this.implants.setAbutment(this.sizeFor!, { angle: a })]),
+    ]);
+    chips('Aim at', 'implant-aim', [
+      ['Middle of the teeth', 'teeth', () => this.implants.setAbutment(this.sizeFor!, { aim: 'teeth' })],
+      ['Upright', 'upright', () => this.implants.setAbutment(this.sizeFor!, { aim: 'upright' })],
+      ['Parallel', 'parallel', () => {}],
+    ]);
+    const parallel = el('button', 'implant-along implant-parallel', menu);
+    parallel.textContent = 'Make the other abutments parallel to this one';
+    parallel.title = 'Each other implant gets the standard abutment, turned the right way, that brings its path closest to this one’s';
+    parallel.addEventListener('click', () => {
+      if (this.sizeFor === null) return;
+      this.implants.parallelTo(this.sizeFor);
+      this.markSizes();
+    });
     const along = el('button', 'implant-along', menu);
     along.textContent = 'View along the implant';
     along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
@@ -1163,10 +1234,28 @@ export class Viewer {
 
   private markSizes(): void {
     const im = this.sizeFor === null ? undefined : this.implants.get(this.sizeFor);
+    const ab = im?.abutment;
     for (const b of this.sizeMenu.querySelectorAll<HTMLElement>('.implant-chip')) {
-      const on = !!im && (b.dataset.d !== undefined ? Number(b.dataset.d) === im.diameter : Number(b.dataset.l) === im.length);
+      const k = b.dataset.k;
+      let on: boolean;
+      if (k === undefined) on = !!im && (b.dataset.d !== undefined ? Number(b.dataset.d) === im.diameter : Number(b.dataset.l) === im.length);
+      else if (b.parentElement!.classList.contains('implant-abutment')) on = k === 'none' ? !ab : !!ab && (k === 'best' ? ab.angle === null : ab.angle === Number(k));
+      else {
+        on = !!ab && (k === 'parallel' ? typeof ab.aim === 'number' : ab.aim === k);
+        // "Parallel" is set with the button below; it shows here only while it applies.
+        if (k === 'parallel') {
+          b.hidden = !on;
+          if (on) b.textContent = `Parallel to No. ${ab!.aim}`;
+        }
+      }
       b.setAttribute('aria-pressed', String(on));
     }
+    this.sizeMenu.querySelector<HTMLElement>('.implant-aim')!.hidden = !ab;
+    this.sizeMenu.querySelector<HTMLElement>('.implant-parallel')!.hidden = !ab || this.implants.items.length < 2;
+    // With best fit, say which angle that is.
+    const best = this.sizeMenu.querySelector<HTMLElement>('.implant-abutment [data-k="best"]')!;
+    const now = im ? this.implants.abutment(im) : null;
+    best.textContent = ab && ab.angle === null && now ? `Best fit: ${now.angle}°` : 'Best fit';
   }
 
   private openSizeMenu(im: Implant, x: number, top: number, bottom: number): void {

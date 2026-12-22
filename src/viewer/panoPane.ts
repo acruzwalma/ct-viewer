@@ -3,7 +3,7 @@
 
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
-import { IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
+import { ABUTMENT_COLOR, IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
@@ -20,7 +20,7 @@ export interface PanoHost {
   /** Where the cross-sections stand: their image columns, which is the middle one, and how far (mm) they reach above and below the crosshair. */
   sections(): { cols: number[]; middle: number; up: number; down: number } | null;
   /** Each implant's two ends (voxels) and its radius (mm). */
-  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean }[];
+  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[];
   /**
    * A press at an image position (column, row), on an implant's body or tip or on neither.
    * True when it was taken: an implant is being placed there, or the one pressed is now dragged.
@@ -417,6 +417,34 @@ export class PanoPane {
         ctx.closePath();
       };
       this.shown.push({ id: im.id, chosen: im.chosen, body: outline(0), tip: b });
+      if (im.abutment) {
+        // The abutment on the implant's top, and its path of draw as a shadow that fades away.
+        const n = im2(im.abutment.neck);
+        const e = im2(im.abutment.end);
+        const quad = (p: [number, number], q: [number, number], rp: number, rq: number) => {
+          const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+          const nx = (-(q[1] - p[1]) / l) * this.scale();
+          const ny = ((q[0] - p[0]) / l) * this.scale();
+          ctx.beginPath();
+          ctx.moveTo(p[0] + nx * rp, p[1] + ny * rp);
+          ctx.lineTo(q[0] + nx * rq, q[1] + ny * rq);
+          ctx.lineTo(q[0] - nx * rq, q[1] - ny * rq);
+          ctx.lineTo(p[0] - nx * rp, p[1] - ny * rp);
+          ctx.closePath();
+        };
+        const fade = ctx.createLinearGradient(n[0], n[1], e[0], e[1]);
+        fade.addColorStop(0, 'rgba(140,220,255,0.36)');
+        fade.addColorStop(1, 'rgba(140,220,255,0.05)');
+        quad(n, e, im.radius * 0.75, im.radius * 0.75);
+        ctx.fillStyle = fade;
+        ctx.fill();
+        quad(a, n, im.radius, im.radius * 0.75);
+        ctx.fillStyle = 'rgba(140,220,255,0.45)';
+        ctx.fill();
+        ctx.strokeStyle = ABUTMENT_COLOR;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       shape(SAFETY_MM);
       ctx.setLineDash([5, 4]);
       ctx.strokeStyle = '#ffd43b';

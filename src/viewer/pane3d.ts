@@ -2,7 +2,7 @@
 // the slice views (click the model to bring every slice view to that point).
 
 import type { Vec3 } from '../volume';
-import { hull, IMPLANT_COLOR } from './implants';
+import { ABUTMENT_COLOR, hull, IMPLANT_COLOR } from './implants';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
 export interface Host3D {
@@ -17,7 +17,7 @@ export interface Host3D {
   /** Points to mark on the model (block millimetres): a cut's two ends, or the first one picked. */
   cutMarks(): Vec3[];
   /** Implants to draw over the model: each as rings of points round it (block millimetres), top ring first. */
-  implants(): { rings: Vec3[][]; chosen: boolean; text: string }[];
+  implants(): { rings: Vec3[][]; chosen: boolean; text: string; abutment: { body: Vec3[][]; path: Vec3[][]; text: string } | null }[];
   /** While an implant is being placed, it points at this place on the model under the pointer. */
   aimMm(positionMm: Vec3): void;
   aiming(): boolean;
@@ -486,11 +486,36 @@ export class Pane3D {
         ctx.lineWidth = 1;
         ctx.stroke();
       }
+      if (im.abutment) {
+        // Its abutment, and the path of draw beyond as a see-through column that fades away.
+        const flat = (rings: Vec3[][]) => rings.map((ring) => ring.map(project));
+        const path = flat(im.abutment.path);
+        const solid = flat(im.abutment.body);
+        if (![...path, ...solid].some((ring) => ring.some((p) => p === null))) {
+          const column = path as [number, number][][];
+          const centre = (ring: [number, number][]) => ring.reduce((s, p) => [s[0] + p[0] / ring.length, s[1] + p[1] / ring.length], [0, 0]);
+          const [from, to] = [centre(column[0]), centre(column[1])];
+          const fade = ctx.createLinearGradient(from[0], from[1], to[0], to[1]);
+          fade.addColorStop(0, 'rgba(140,220,255,0.5)');
+          fade.addColorStop(1, 'rgba(140,220,255,0.06)');
+          trace(hull(column.flat()));
+          ctx.fillStyle = fade;
+          ctx.fill();
+          trace(hull((solid as [number, number][][]).flat()));
+          ctx.fillStyle = 'rgba(140,220,255,0.9)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(10,50,75,0.9)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = ABUTMENT_COLOR;
+        }
+      }
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const w = ctx.measureText(im.text).width + 12;
+      const label = im.abutment ? `${im.text}  ·  ${im.abutment.text}` : im.text;
+      const w = ctx.measureText(label).width + 12;
       const lx = Math.max(4, Math.min(this.rect.w - w - 4, Math.max(...body.map((p) => p[0])) + 10));
       const ly = Math.max(30, high[1] - 14);
       ctx.fillStyle = 'rgba(10,12,16,0.85)';
@@ -501,7 +526,7 @@ export class Pane3D {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = '#fff';
-      ctx.fillText(im.text, lx + 6, ly + 0.5);
+      ctx.fillText(label, lx + 6, ly + 0.5);
     }
     for (const m of marks) {
       ctx.beginPath();

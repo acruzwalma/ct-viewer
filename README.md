@@ -38,6 +38,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A button on
   the cross-sections brings them to the implant, going to the next one with each click. A view along
   the implant, which the wheel turns about it, is there for implants set at an angle.
+- Angled abutments on an implant: none, a chosen standard angle (0, 17, 30, 45, 60°) or the best
+  fit. The path of draw shows as a see-through blue shadow that fades with distance. It is aimed
+  at the middle of the teeth beside the implant (taken from the jaw curve at crown height), or
+  upright, and the label says how far off it is. A handle turns the abutment about the implant,
+  and one click makes every other implant's abutment parallel to the chosen one.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text. Points are placed by clicking or dragging.
@@ -109,6 +114,10 @@ npm run dev
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
 - Measurements and implants are not saved; they are cleared when another scan is opened or the page closes.
+- The "middle of the teeth" an abutment aims at is an estimate: the jaw curve the panoramic found,
+  3.5 mm from the bite. It ran within 1 to 2 mm of the middle of the molar crowns on the test
+  scans; it has not been checked against the cingulum of front teeth or in a jaw with no teeth.
+  "Upright" is the scan's own vertical, so a tilted head tilts it. Abutments are one generic 3 mm shape.
 - Implants are a generic tapered shape, not any manufacturer's. They can be placed on the 3D
   model but not dragged there, and are drawn over the bone even where bone would hide them. A
   point placed on the panoramic lands in the middle of the jaw, one placed on the model on the

@@ -14,7 +14,42 @@ export interface Implant {
   dir: Vec3;
   diameter: number;
   length: number;
+  abutment?: Abutment;
 }
+
+/**
+ * An angled abutment on an implant. It bends the line the restoration is seated and screwed
+ * along (its path of draw) away from the implant's own line, by one of the standard angles.
+ */
+export interface Abutment {
+  /** Degrees of bend, or null to use whichever standard angle fits best. */
+  angle: number | null;
+  /** Which way round the implant the bend faces (radians), or null to face what it is aimed at. */
+  turn: number | null;
+  /** What the path should point at: the middle of the teeth, straight up from the jaw, or parallel to another implant's path (its id). */
+  aim: 'teeth' | 'upright' | number;
+}
+
+/** An abutment worked out for where its implant now is. */
+export interface AbutmentNow {
+  angle: number;
+  /** Unit vector along the path, away from the implant. */
+  dir: Vec3;
+  /** How far (degrees) the path is from what it is aimed at. */
+  off: number;
+  /** For the teeth: how far (mm) the path passes from the middle of the teeth. */
+  miss: number | null;
+  target: Vec3 | null;
+  aim: 'teeth' | 'upright' | number;
+}
+
+export const ABUTMENT_ANGLES = [0, 17, 30, 45, 60];
+export const ABUTMENT_COLOR = '#8cdcff';
+/** Height of the abutment itself, and how far beyond it the path is drawn (mm). */
+const ABUTMENT_MM = 3;
+const PATH_MM = 18;
+/** How far along the path its turn handle sits (mm from the implant's top): near enough to stay in view. */
+const TURN_AT_MM = 11;
 
 export const DIAMETERS = [3.5, 4.0, 4.5, 5.0, 5.5, 6.0];
 export const LENGTHS = [6, 8, 10, 11.5, 13, 16];
@@ -38,7 +73,7 @@ export const TURN_CURSOR =
   `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-12 -12 24 24"><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#000" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#fff"/></svg>')}") 12 12, grab`;
 const FONT = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
 
-type Part = 'body' | 'tip' | 'menu' | 'delete';
+type Part = 'body' | 'tip' | 'turn' | 'menu' | 'delete';
 
 export interface ImplantHost {
   spacing(): Vec3 | null;
@@ -48,6 +83,8 @@ export interface ImplantHost {
   changed(moving: boolean): void;
   /** A new implant has been put down, tip and all. */
   placed(): void;
+  /** The middle of the teeth nearest an implant's top, at crown height, or null when that is not known. */
+  teeth(top: Vec3): Vec3 | null;
   /** A drag has ended and moved an implant's top by this much (mm). */
   moved(by: Vec3): void;
   /** Shows a word beside the pointer (stage coordinates) while dragging, or hides it with null. */
@@ -63,6 +100,40 @@ const unit = (a: Vec3): Vec3 => {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
+const degrees = (a: Vec3, b: Vec3) => (Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180) / Math.PI;
+
+/** Two directions square to a line and to each other, to measure a turn about it against. */
+function across(line: Vec3): [Vec3, Vec3] {
+  const ref: Vec3 = Math.abs(line[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const e1 = unit(cross(line, ref));
+  return [e1, cross(line, e1)];
+}
+
+/** A ring of points round a line, at a distance along it. */
+function ring(from: Vec3, line: Vec3, t: number, radius: number, around: number): Vec3[] {
+  const [e1, e2] = across(line);
+  const centre = add(from, line, t);
+  const out: Vec3[] = [];
+  for (let k = 0; k < around; k++) {
+    const a = (k / around) * 2 * Math.PI;
+    out.push(add(add(centre, e1, radius * Math.cos(a)), e2, radius * Math.sin(a)));
+  }
+  return out;
+}
+
+/**
+ * An abutment as rings of points: the abutment itself, narrowing from the implant's top, and
+ * the path of draw going on from it as a straight column.
+ */
+export function abutmentRings(im: Implant, now: AbutmentNow, around = AROUND): { body: Vec3[][]; path: Vec3[][]; neck: Vec3; end: Vec3 } {
+  const r = im.diameter / 2;
+  return {
+    body: [ring(im.top, now.dir, 0, r, around), ring(im.top, now.dir, ABUTMENT_MM, r * 0.75, around)],
+    path: [ring(im.top, now.dir, ABUTMENT_MM, r * 0.75, around), ring(im.top, now.dir, ABUTMENT_MM + PATH_MM, r * 0.75, around)],
+    neck: add(im.top, now.dir, ABUTMENT_MM),
+    end: add(im.top, now.dir, ABUTMENT_MM + PATH_MM),
+  };
+}
 
 /** The tip of an implant. */
 export function tipOf(im: Implant): Vec3 {
@@ -83,12 +154,12 @@ export function ringsOf(im: Implant, grow = 0, around = AROUND): Vec3[][] {
   const levels: [number, number][] = [[-grow, r + grow], [im.length - narrow, r + grow], [im.length + grow, r * TIP + grow]];
   return levels.map(([t, radius]) => {
     const centre = add(im.top, im.dir, t);
-    const ring: Vec3[] = [];
+    const points: Vec3[] = [];
     for (let k = 0; k < around; k++) {
       const a = (k / around) * 2 * Math.PI;
-      ring.push(add(add(centre, e1, radius * Math.cos(a)), e2, radius * Math.sin(a)));
+      points.push(add(add(centre, e1, radius * Math.cos(a)), e2, radius * Math.sin(a)));
     }
-    return ring;
+    return points;
   });
 }
 
@@ -123,7 +194,8 @@ export class Implants {
   items: Implant[] = [];
   selected: number | null = null;
   private nextId = 1;
-  private grab: { im: Implant; part: 'body' | 'tip'; last: [number, number]; off: number; from: Vec3; key: string | null } | null = null;
+  private grab: { im: Implant; part: 'body' | 'tip' | 'turn'; last: [number, number]; off: number; from: Vec3; key: string | null } | null = null;
+  private worked = new Map<number, { key: string; now: AbutmentNow | null }>();
   /** A new implant whose top has been clicked and whose tip still follows the pointer. */
   private pending: { im: Implant; upright: Vec3 } | null = null;
   /** The view an implant was last touched in; its label is shown there and arrow keys move it in that plane. */
@@ -150,6 +222,110 @@ export class Implants {
   /** The view an implant is being dragged in, if it is one of the flat views. */
   draggedIn(): string | null {
     return this.grab?.key ?? null;
+  }
+
+  // ---- abutments ------------------------------------------------------------------------
+
+  /** An implant's abutment as it stands now: its angle, where its path points and how well that suits its aim. */
+  abutment(im: Implant, depth = 0): AbutmentNow | null {
+    const ab = im.abutment;
+    if (!ab) return null;
+    const other = typeof ab.aim === 'number' && depth < 2 ? this.get(ab.aim) : undefined;
+    const leader = other && other !== im ? this.abutment(other, depth + 1) : null;
+    // Worked out again only when something it depends on has changed.
+    const key = JSON.stringify([im.top, im.dir, ab, leader?.dir]);
+    const known = this.worked.get(im.id);
+    if (known?.key === key) return known.now;
+
+    const straight: Vec3 = [-im.dir[0], -im.dir[1], -im.dir[2]];
+    let aim = ab.aim;
+    let want: Vec3 | null = null;
+    let target: Vec3 | null = null;
+    if (typeof aim === 'number') {
+      if (leader) want = leader.dir;
+      else aim = 'upright';
+    }
+    if (aim === 'teeth') {
+      target = this.host.teeth(im.top);
+      const to = target ? add(target, im.top, -1) : null;
+      if (to && Math.hypot(...to) > 1) want = unit(to);
+      else {
+        aim = 'upright';
+        target = null;
+      }
+    }
+    if (!want) {
+      const down = unit(this.host.apical(im.top));
+      want = [-down[0], -down[1], -down[2]];
+    }
+    const [e1, e2] = across(straight);
+    const lean = degrees(straight, want);
+    const angle = ab.angle ?? ABUTMENT_ANGLES.reduce((best, a) => (Math.abs(a - lean) < Math.abs(best - lean) ? a : best));
+    const turn = ab.turn ?? Math.atan2(dot(want, e2), dot(want, e1));
+    const bend = (angle * Math.PI) / 180;
+    const dir = unit(add(add([straight[0] * Math.cos(bend), straight[1] * Math.cos(bend), straight[2] * Math.cos(bend)], e1, Math.cos(turn) * Math.sin(bend)), e2, Math.sin(turn) * Math.sin(bend)));
+    let miss: number | null = null;
+    if (target) {
+      const to = add(target, im.top, -1);
+      miss = Math.hypot(...add(to, dir, -dot(to, dir)));
+    }
+    const now: AbutmentNow = { angle, dir, off: degrees(dir, want), miss, target, aim };
+    this.worked.set(im.id, { key, now });
+    return now;
+  }
+
+  /** An abutment's angle, and how well it suits its aim, as two short phrases for its label. */
+  abutmentLines(im: Implant): [string, string] | null {
+    const now = this.abutment(im);
+    if (!now) return null;
+    const fit =
+      now.aim === 'teeth' && now.miss !== null
+        ? `${now.miss.toFixed(1)} mm from mid-teeth`
+        : now.aim === 'upright'
+          ? `${now.off.toFixed(0)}° off upright`
+          : `${now.off.toFixed(0)}° off No. ${now.aim}`;
+    return [`${now.angle}° abutment`, fit];
+  }
+
+  abutmentText(im: Implant): string {
+    return this.abutmentLines(im)?.join('  ·  ') ?? '';
+  }
+
+  /**
+   * Gives an implant an abutment, changes it, or takes it away. A chosen angle of null means the
+   * best standard fit. Choosing what to aim at also turns the abutment to face it again.
+   */
+  setAbutment(id: number, change: { angle?: number | null; aim?: Abutment['aim'] } | 'none'): void {
+    const im = this.get(id);
+    if (!im) return;
+    if (change === 'none') delete im.abutment;
+    else {
+      const ab = (im.abutment ??= { angle: null, turn: null, aim: 'teeth' });
+      if (change.angle !== undefined) ab.angle = change.angle;
+      if (change.aim !== undefined) {
+        ab.aim = change.aim;
+        ab.turn = null;
+      }
+    }
+    this.host.changed(false);
+  }
+
+  /** Aims every other implant's abutment along the same line as this one's, each at its best standard angle. */
+  parallelTo(id: number): void {
+    const lead = this.get(id);
+    if (!lead) return;
+    lead.abutment ??= { angle: null, turn: null, aim: 'teeth' };
+    if (typeof lead.abutment.aim === 'number') lead.abutment.aim = 'upright';
+    for (const im of this.items) if (im !== lead) im.abutment = { angle: null, turn: null, aim: id };
+    this.host.changed(false);
+  }
+
+  /** The turn handle at the far end of an abutment's path, where a view's plane passes through it. */
+  private turnHandle(view: PaneView, pl: Plane, im: Implant): { x: number; y: number; off: number } | null {
+    const now = this.abutment(im);
+    if (!now) return null;
+    const at = this.project(view, pl, add(im.top, now.dir, TURN_AT_MM));
+    return Math.abs(at.off) <= (im.diameter / 2) * 0.75 + 0.3 ? at : null;
   }
 
   // ---- placing: the top, then the tip ---------------------------------------------------
@@ -266,7 +442,11 @@ export class Implants {
 
   /** The outline, in view pixels, of where the view's plane cuts through an implant; empty when it misses. */
   private outline(view: PaneView, pl: Plane, im: Implant, grow: number): [number, number][] {
-    const rings = ringsOf(im, grow);
+    return this.cut(view, pl, ringsOf(im, grow));
+  }
+
+  /** Where a view's plane cuts through a shape given as rings of points, joined ring to ring. */
+  private cut(view: PaneView, pl: Plane, rings: Vec3[][]): [number, number][] {
     const side = rings.map((ring) => ring.map((p) => dot(add(p, pl.o, -1), pl.n)));
     const cuts: [number, number][] = [];
     const edge = (a: Vec3, sa: number, b: Vec3, sb: number) => {
@@ -315,7 +495,7 @@ export class Implants {
   }
 
   /** Draws the tilt handle: a ring with a turning arrow, so it reads as "this end swings". */
-  static drawHandle(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  static drawHandle(ctx: CanvasRenderingContext2D, x: number, y: number, color = '#b02a6b'): void {
     ctx.beginPath();
     ctx.arc(x, y, HANDLE, 0, Math.PI * 2);
     ctx.fillStyle = '#fff';
@@ -323,7 +503,7 @@ export class Implants {
     ctx.strokeStyle = 'rgba(0,0,0,0.85)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.strokeStyle = ctx.fillStyle = '#b02a6b';
+    ctx.strokeStyle = ctx.fillStyle = color;
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -354,6 +534,8 @@ export class Implants {
       if (im.id === this.selected) {
         const tip = this.tipHandle(view, pl, im);
         if (tip && Math.hypot(x - tip.x, y - tip.y) <= reach + HANDLE) return { im, part: 'tip' };
+        const turn = this.turnHandle(view, pl, im);
+        if (turn && Math.hypot(x - turn.x, y - turn.y) <= reach + HANDLE) return { im, part: 'turn' };
       }
       if (Implants.within(this.outline(view, pl, im, 0), x, y, reach)) return { im, part: 'body' };
     }
@@ -385,8 +567,8 @@ export class Implants {
     if (h) {
       this.selected = h.im.id;
       this.focus = view.frame.key;
-      const at = h.part === 'tip' ? this.project(view, pl, tipOf(h.im)) : null;
-      this.grab = { im: h.im, part: h.part as 'body' | 'tip', last: view.toPlane(x, y), off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key };
+      const at = h.part === 'tip' ? this.project(view, pl, tipOf(h.im)) : h.part === 'turn' ? this.turnHandle(view, pl, h.im) : null;
+      this.grab = { im: h.im, part: h.part as 'body' | 'tip' | 'turn', last: view.toPlane(x, y), off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key };
       this.host.changed(false);
       return 'drag';
     }
@@ -410,6 +592,11 @@ export class Implants {
     if (g.part === 'body') {
       // The whole implant slides within this view's plane.
       g.im.top = add(add(g.im.top, pl.eu, a - g.last[0]), pl.ev, b - g.last[1]);
+    } else if (g.part === 'turn' && g.im.abutment) {
+      // The abutment turns about the implant to face the pointer; its angle stays as chosen.
+      const towards = add(add(add(add(pl.o, pl.eu, a), pl.ev, b), pl.n, g.off), g.im.top, -1);
+      const [e1, e2] = across([-g.im.dir[0], -g.im.dir[1], -g.im.dir[2]]);
+      if (Math.hypot(dot(towards, e1), dot(towards, e2)) > 0.3) g.im.abutment.turn = Math.atan2(dot(towards, e2), dot(towards, e1));
     } else {
       // The tip turns towards the pointer, about the top; the length stays as chosen. A tip lying
       // in front of or behind this plane keeps that depth.
@@ -417,7 +604,7 @@ export class Implants {
       if (Math.hypot(...towards) > 0.5) g.im.dir = unit(towards);
     }
     g.last = [a, b];
-    this.host.tag((view.left ?? 0) + x, (view.top ?? 0) + y, g.part === 'body' ? 'Move' : `Tilt ${this.tilt(g.im).toFixed(0)}°`);
+    this.host.tag((view.left ?? 0) + x, (view.top ?? 0) + y, g.part === 'body' ? 'Move' : g.part === 'turn' ? 'Turn the abutment' : `Tilt ${this.tilt(g.im).toFixed(0)}°`);
     this.host.changed(true);
   }
 
@@ -441,7 +628,7 @@ export class Implants {
     }
     const h = this.hit(view, x, y, reach);
     if (!h) return null;
-    return h.part === 'body' ? 'move' : h.part === 'tip' ? TURN_CURSOR : 'pointer';
+    return h.part === 'body' ? 'move' : h.part === 'tip' || h.part === 'turn' ? TURN_CURSOR : 'pointer';
   }
 
   // ---- changes --------------------------------------------------------------------------
@@ -476,10 +663,74 @@ export class Implants {
     this.pending = null;
     this.focus = null;
     this.labels.clear();
+    this.worked.clear();
   }
 
   static sizeText(im: Implant): string {
     return `${im.diameter.toFixed(1)} × ${im.length} mm`;
+  }
+
+  /** Draws an implant's abutment and the see-through path of draw beyond it, where this view's plane cuts them. */
+  private drawAbutment(ctx: CanvasRenderingContext2D, view: PaneView, pl: Plane, im: Implant, chosen: boolean): void {
+    const now = this.abutment(im);
+    if (!now) return;
+    const shape = abutmentRings(im, now);
+    const trace = (poly: [number, number][]) => {
+      ctx.beginPath();
+      poly.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      ctx.closePath();
+    };
+    // The path: a soft shadow that fades with distance, so the bone and teeth show through it.
+    const path = this.cut(view, pl, shape.path);
+    if (path.length) {
+      const from = this.project(view, pl, shape.neck);
+      const to = this.project(view, pl, shape.end);
+      const fade = (near: number, far: number) => {
+        const g = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
+        g.addColorStop(0, `rgba(140,220,255,${near})`);
+        g.addColorStop(1, `rgba(140,220,255,${far})`);
+        return g;
+      };
+      trace(path);
+      ctx.fillStyle = fade(0.34, 0.05);
+      ctx.fill();
+      ctx.strokeStyle = fade(0.55, 0.08);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    const body = this.cut(view, pl, shape.body);
+    if (body.length) {
+      trace(body);
+      ctx.fillStyle = 'rgba(140,220,255,0.42)';
+      ctx.fill();
+      ctx.strokeStyle = ABUTMENT_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    // What it is aimed at: a small mark at the middle of the teeth, where this view passes through it.
+    if (now.target) {
+      const t = this.project(view, pl, now.target);
+      if (Math.abs(t.off) <= 1) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.lineWidth = 3;
+        for (const pass of [0, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(t.x - 6, t.y);
+          ctx.lineTo(t.x + 6, t.y);
+          ctx.moveTo(t.x, t.y - 6);
+          ctx.lineTo(t.x, t.y + 6);
+          ctx.stroke();
+          if (pass === 0) {
+            ctx.strokeStyle = ABUTMENT_COLOR;
+            ctx.lineWidth = 1.5;
+          }
+        }
+      }
+    }
+    if (chosen && this.pending?.im !== im) {
+      const turn = this.turnHandle(view, pl, im);
+      if (turn) Implants.drawHandle(ctx, turn.x, turn.y, '#1971c2');
+    }
   }
 
   // ---- drawing --------------------------------------------------------------------------
@@ -508,6 +759,7 @@ export class Implants {
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
+      this.drawAbutment(ctx, view, pl, im, chosen);
       if (!body.length) continue;
       trace(body);
       ctx.fillStyle = 'rgba(255,140,198,0.26)';
@@ -562,6 +814,22 @@ export class Implants {
       ctx.lineTo(bx - 4, y + h / 2 + 4);
       ctx.stroke();
       this.labels.set(view.frame.key, { x, y, w, h });
+      // Under it, how well the abutment suits what it is aimed at.
+      const fit = this.abutmentLines(im);
+      if (fit) {
+        // Two short lines, so the box fits a narrow cross-section.
+        ctx.font = FONT;
+        const fw = Math.max(...fit.map((t) => ctx.measureText(t).width)) + 12;
+        const fx = Math.max(4, Math.min(view.width - fw - 4, x));
+        ctx.fillStyle = ABUTMENT_COLOR;
+        ctx.beginPath();
+        ctx.roundRect(fx, y + h + 3, fw, 36, 5);
+        ctx.fill();
+        ctx.fillStyle = '#06202e';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        fit.forEach((t, i) => ctx.fillText(t, fx + 6, y + h + 13 + i * 16));
+      }
     }
   }
 }

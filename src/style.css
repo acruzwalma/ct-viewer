@@ -1188,6 +1188,16 @@ kbd {
   font-weight: 700;
 }
 
+/* Abutment choices light up in the abutment's own colour. */
+.implant-blue[aria-pressed='true'] {
+  background: #8cdcff;
+  color: #06202e;
+}
+
+.implant-row[hidden] {
+  display: none;
+}
+
 .implant-along {
   justify-self: start;
   padding: 5px 10px;
