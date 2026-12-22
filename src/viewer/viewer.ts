@@ -11,6 +11,7 @@ import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, 
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import type { JawWhere } from './jaws';
+import { AngleWindow } from './angles';
 import { PanoPane } from './panoPane';
 import { SectionPane } from './sectionPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
@@ -28,6 +29,8 @@ export interface ViewerEvents {
   onView(mode: ViewMode, slicesVisible: boolean): void;
   /** What the pointer is over and what is selected, for the tip line. */
   onContext(context: Context): void;
+  /** The limit the user set in the abutment angles window, to be remembered. */
+  onAngleLimit(degrees: number): void;
 }
 
 export type ViewMode = 'slices' | 'pano' | 'three';
@@ -181,6 +184,7 @@ export class Viewer {
   private volumeRenderer!: VolumeRenderer;
   private pane3d!: Pane3D;
   private vol3d: Volume3D | null = null;
+  private angles!: AngleWindow;
   private threeOn = false;
   private threeMax = false;
   private cutPane!: CutPane;
@@ -534,6 +538,31 @@ export class Viewer {
     });
     this.watch(this.pane3d.el, 'three');
     this.buildSizeMenu();
+    this.angles = new AngleWindow(
+      this.stage,
+      {
+        paths: () =>
+          this.implants.items.map((im) => {
+            const now = this.implants.abutment(im);
+            return {
+              id: im.id,
+              jaw: this.pane3d.jawOf(im),
+              path: now?.dir ?? [-im.dir[0], -im.dir[1], -im.dir[2]],
+              note: now ? `${now.angle}° abutment` : 'no abutment',
+            };
+          }),
+        selected: () => this.implants.selected,
+        select: (id) => {
+          if (!this.implants.get(id)) return;
+          this.implants.selected = id;
+          this.events.onMeasurements(this.listed());
+          this.emitContext();
+          this.invalidate();
+        },
+        limitChanged: (degrees) => this.events.onAngleLimit(degrees),
+      },
+      10,
+    );
     this.applyLayout();
 
     new ResizeObserver(() => {
@@ -557,6 +586,7 @@ export class Viewer {
     this.panoPane.setImage(null);
     this.sectionPane.setVolume(vol);
     this.vol3d = null;
+    this.angles.hide();
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
     this.cutPick = null;
@@ -713,6 +743,8 @@ export class Viewer {
   // ---- tips and "not here" notes --------------------------------------------------------
 
   private emitContext(): void {
+    // Every change to an implant or to what is selected comes through here.
+    this.angles?.update();
     const context: Context = {
       over: this.over,
       selected: this.marks.selected !== null,
@@ -1108,6 +1140,11 @@ export class Viewer {
     this.pane3d.lookAlong(im);
   }
 
+  /** Sets the angle up to which the abutment angles window shows green. */
+  setAngleLimit(degrees: number): void {
+    this.angles.setLimit(degrees);
+  }
+
   /** Where the jaws are in the reduced copy of the scan the 3D model is drawn from. */
   private jawWhere(): JawWhere | null {
     const vol = this.vol;
@@ -1295,6 +1332,13 @@ export class Viewer {
     along.textContent = 'View along the implant';
     along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
     along.addEventListener('click', () => this.sizeFor !== null && this.viewAlongImplant(this.sizeFor));
+    const compare = el('button', 'implant-along', menu);
+    compare.textContent = 'Compare abutment angles';
+    compare.title = 'Opens a small window with the angle between this implant’s path of draw and each other one in the same jaw. It follows along while you turn or change abutments.';
+    compare.addEventListener('click', () => {
+      this.closeSizeMenu();
+      this.angles.show();
+    });
     const down = el('button', 'implant-along', menu);
     down.textContent = 'Look down the path of draw';
     down.title = 'Turns the 3D model to look straight down this implant’s path of draw, with only its own jaw showing, so you see where the screw channel comes out on the biting surface';

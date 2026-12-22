@@ -1221,6 +1221,140 @@ kbd {
   color: #0b0d10;
 }
 
+/* The floating window that compares paths of draw */
+.angle-window {
+  position: absolute;
+  z-index: 5;
+  left: 12px;
+  top: 44px;
+  display: grid;
+  gap: 6px;
+  min-width: 230px;
+  padding: 0 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bar);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.angle-window[hidden] {
+  display: none;
+}
+
+.angle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -10px;
+  padding: 7px 6px 6px 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.angle-title {
+  font-weight: 600;
+}
+
+.angle-close {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.angle-close:hover {
+  background: var(--raised-hover);
+  color: var(--text);
+}
+
+.angle-lead,
+.angle-foot {
+  color: var(--muted);
+}
+
+.angle-rows {
+  display: grid;
+  gap: 3px;
+}
+
+.angle-rows:empty {
+  display: none;
+}
+
+.angle-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.angle-row:hover {
+  background: var(--raised-hover);
+}
+
+.angle-note {
+  color: var(--muted);
+}
+
+.angle-value {
+  min-width: 52px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.angle-value.angle-good {
+  background: rgba(64, 192, 87, 0.22);
+  color: #8ce99a;
+}
+
+.angle-value.angle-over {
+  background: rgba(250, 82, 82, 0.25);
+  color: #ffa8a8;
+}
+
+.angle-widest.angle-good {
+  color: #8ce99a;
+}
+
+.angle-widest.angle-over {
+  color: #ffa8a8;
+}
+
+.angle-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.angle-limit {
+  width: 46px;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--raised-hover);
+  color: var(--text);
+  font: inherit;
+}
+
 .three-pane [data-act] {
   margin-right: 6px;
 }

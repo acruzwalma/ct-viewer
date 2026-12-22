@@ -101,6 +101,9 @@ try {
       current = [center, width];
       markPresets();
     },
+    onAngleLimit(degrees) {
+      remember('ctv.angleLimit', String(degrees));
+    },
     onTool(tool) {
       currentTool = tool;
       for (const b of toolButtons) b.setAttribute('aria-checked', String(b.dataset.tool === tool));
@@ -126,6 +129,8 @@ try {
   });
   viewer.setTool('crosshair');
   viewer.setLayout(recall('ctv.layout') === 'row' ? 'row' : 'focus');
+  const angleLimit = Number(recall('ctv.angleLimit'));
+  if (recall('ctv.angleLimit') !== null && angleLimit >= 0 && angleLimit <= 90) viewer.setAngleLimit(angleLimit);
   viewer.setCrosshairVisible(switches.lines);
   viewer.setSmooth(switches.smooth);
   viewer.setLinkZoom(switches.link);

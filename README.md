@@ -23,6 +23,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
+- Abutment angles: a small floating window lists the angle between the selected implant's path
+  of draw and each other implant's in the same jaw, and the two furthest apart, live while
+  implants and abutments are adjusted. Angles up to a limit the user sets show green, larger
+  ones red. The limit is the user's to choose for their abutment system; 10° is only where the
+  box starts.
 - The jaws as separate parts: three buttons on the 3D view show the whole scan, the upper jaw and
   skull alone, or the lower jaw alone, each with the implants in it (the selected implant always
   shows, and “All implants” brings back the others, so a path of draw can be seen against the
@@ -111,6 +116,7 @@ npm run dev
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
 | `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
+| `src/viewer/angles.ts` | The floating window that compares paths of draw |
 | `src/viewer/implant3d.ts` | How an implant and its abutment are drawn on the 3D model: a tapered, threaded metal shape |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |

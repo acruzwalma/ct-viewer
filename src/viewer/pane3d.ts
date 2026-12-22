@@ -296,7 +296,7 @@ export class Pane3D {
    * scan it runs through; out of bone altogether, or before the jaws are separated, its top does,
    * by which side of the bite it is on.
    */
-  private jawOf(im: Implant): 1 | 2 {
+  jawOf(im: Implant): 1 | 2 {
     const mm = this.volume?.voxelMm;
     let lower = 0;
     let upper = 0;
