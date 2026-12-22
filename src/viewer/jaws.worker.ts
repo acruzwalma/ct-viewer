@@ -12,18 +12,8 @@
 //      curve: the height with the least bone and tooth, and with enamel just above and just below.
 //      The body of each tooth crown, a few millimetres either side of that surface, is marked for
 //      its own jaw, so teeth that touch still part at their real contacts.
-//   4. Corrections from the user: the thick middle of a piece they clicked is marked for the jaw
-//      it should join, and the growth is run again.
-//   5. The growth, then a thin coat of the surroundings given to each part so its surface is
+//   4. The growth, then a thin coat of the surroundings given to each part so its surface is
 //      shaded as it was.
-
-export interface JawClick {
-  /** The voxel of the reduced copy that was clicked, and the direction of the line of sight there. */
-  at: [number, number, number];
-  dir: [number, number, number];
-  /** What the piece there should join: 1 the lower jaw, 2 the upper jaw, 4 nothing (it is removed from both). */
-  to: 1 | 2 | 4;
-}
 
 export interface JawWhere {
   /** Which of i, j, k run across the jaw curve's two axes and up the head, and +1 when up is towards higher indices. */
@@ -46,7 +36,7 @@ export interface JawInit extends JawWhere {
   dense: number;
 }
 
-export type JawRequest = JawInit | { type: 'clicks'; id: number; clicks: JawClick[] };
+export type JawRequest = JawInit;
 /**
  * The occlusal plane: a flat surface through the middle of where the two jaws meet, or of the gap
  * between them. `point` is a place on it and `normal` its unit normal towards the top of the head,
@@ -60,11 +50,11 @@ export interface OcclusalPlane {
 }
 
 export interface JawResponse {
-  id: number;
   plane: OcclusalPlane;
   /**
    * For every voxel: 1 with the lower jaw, 2 with the upper jaw and skull, 3 with the spine and the
-   * other bones of the neck (shown with neither jaw), 4 removed by the user, 0 with nothing.
+   * other bones of the neck (shown with neither jaw), 0 with nothing. (The page adds 4, for
+   * what the user has removed.)
    */
   part: Uint8Array;
   ms: number;
@@ -93,7 +83,6 @@ const GATE = 0.6;
 const CORE_FROM = 2;
 const CORE_TO = 6;
 const CORE_DEPTH = 3;
-/** A click looks this far (mm) into the piece, marks a ball this big (mm), and clears crown marks this near (mm). */
 /** For the occlusal plane: this little bone and tooth counts as a gap; the plane may tip this much (a slope);
  * and this many steps of the curve must have teeth of both jaws meeting for it to count as taken from teeth. */
 const GAP = 0.08;
@@ -105,20 +94,16 @@ const SPINE_FROM = 10;
 const SPINE_TO = 45;
 const SPINE_BEHIND = [22, 60];
 const SPINE_HALF = 18;
-const CLICK_DEPTH = 3.5;
-const CLICK_BALL = 2.5;
-const CLICK_CLEAR = 3;
 
 interface State {
   init: JawInit;
   dist: Uint8Array;
-  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. 7: the spine. (5, 6 and 8 are the user's.) */
+  /** 1, 2: jaw marks. 3, 4: crown marks. Odd for the lower jaw, even for the upper. 7: the spine. */
   mark: Uint8Array;
   marked: Int32Array;
   plane: OcclusalPlane;
 }
 
-let state: State | null = null;
 
 function prepare(init: JawInit): State {
   const { data, dims, voxelMm, axes, up, bite, w0, lines } = init;
@@ -488,66 +473,15 @@ function prepare(init: JawInit): State {
   return { init: { ...init, data: new Uint8Array(0), lines: [] }, dist, mark, marked: Int32Array.from(marked), plane };
 }
 
-function grow(s: State, clicks: JawClick[]): Uint8Array {
-  const { dist } = s;
+function grow(s: State): Uint8Array {
+  const { dist, mark } = s;
   const [ni, nj, nk] = s.init.dims;
   const N = ni * nj * nk;
   const next = new Int32Array(N);
   const s2 = ni * nj;
-  const mm = s.init.voxelMm[s.init.axes[0]];
   const around = [1, -1, ni, -ni, s2, -s2];
-  const idx = (i: number, j: number, k: number) => i + ni * (j + nj * k);
 
-  // 4. Corrections. Marks 5, 6 and 8 are the user's: for the lower jaw, the upper jaw, and for nothing.
-  const mark = clicks.length ? s.mark.slice() : s.mark;
-  const extra: number[] = [];
-  for (const c of clicks) {
-    // Under the click, a little way into the piece along the line of sight, find where the piece
-    // is thickest.
-    let depth = 0;
-    let pos: [number, number, number] | null = null;
-    let inside = false;
-    for (let t = 0; t <= CLICK_DEPTH / mm; t += 0.5) {
-      const i = Math.round(c.at[0] + c.dir[0] * t);
-      const j = Math.round(c.at[1] + c.dir[1] * t);
-      const k = Math.round(c.at[2] + c.dir[2] * t);
-      if (i < 1 || j < 1 || k < 1 || i >= ni - 1 || j >= nj - 1 || k >= nk - 1) break;
-      const d = dist[idx(i, j, k)];
-      if (!d) {
-        if (inside) break;
-        continue;
-      }
-      inside = true;
-      if (d > depth) {
-        depth = d;
-        pos = [i, j, k];
-      }
-    }
-    if (!pos) continue;
-    // Crown marks for the other jaw close to this point are what got the piece wrong: drop them.
-    const clear = Math.ceil(CLICK_CLEAR / mm);
-    const ball = Math.min(depth - 1, Math.round(CLICK_BALL / mm));
-    for (let dk = -clear; dk <= clear; dk++) {
-      for (let dj = -clear; dj <= clear; dj++) {
-        for (let di = -clear; di <= clear; di++) {
-          const i = pos[0] + di;
-          const j = pos[1] + dj;
-          const k = pos[2] + dk;
-          if (i < 1 || j < 1 || k < 1 || i >= ni - 1 || j >= nj - 1 || k >= nk - 1) continue;
-          const q = idx(i, j, k);
-          if (di * di + dj * dj + dk * dk <= clear * clear && (mark[q] === 3 || mark[q] === 4) && mark[q] - 2 !== c.to) mark[q] = 0;
-          // The ball of bone that fits inside the piece there is the body of that piece and
-          // nothing else: it is marked for the jaw the piece should join.
-          if (Math.abs(di) + Math.abs(dj) + Math.abs(dk) <= ball && dist[q]) {
-            if (!mark[q]) extra.push(q);
-            mark[q] = c.to + 4;
-          }
-        }
-      }
-    }
-  }
-
-  // 5. Grow outwards from every mark, thickest bone first. Waiting voxels are kept in one queue
+  // Grow outwards from every mark, thickest bone first. Waiting voxels are kept in one queue
   //    for each depth, as linked lists threaded through `next`.
   const label = new Uint8Array(N);
   const heads = new Int32Array(CAP + 1).fill(-1);
@@ -561,12 +495,10 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
   const seed = (p: number) => {
     const m = mark[p];
     if (!m) return;
-    label[p] = m === 7 ? 3 : m === 8 ? 4 : ((m - 1) % 2) + 1;
-    // The user's marks go first, so nothing reaches their piece before they do.
-    push(p, m === 5 || m === 6 || m === 8 ? CAP : dist[p]);
+    label[p] = m === 7 ? 3 : ((m - 1) % 2) + 1;
+    push(p, dist[p]);
   };
   for (let q = 0; q < s.marked.length; q++) seed(s.marked[q]);
-  for (const p of extra) seed(p);
   let level = CAP;
   while (level >= 1) {
     const p = heads[level];
@@ -634,9 +566,8 @@ function grow(s: State, clicks: JawClick[]): Uint8Array {
 self.onmessage = (e: MessageEvent<JawRequest>) => {
   const started = performance.now();
   const request = e.data;
-  if (request.type === 'init') state = prepare(request);
-  if (!state) return;
-  const part = grow(state, request.type === 'clicks' ? request.clicks : []);
-  const response: JawResponse = { id: request.type === 'clicks' ? request.id : 0, plane: state.plane, part, ms: Math.round(performance.now() - started) };
+  const state = prepare(request);
+  const part = grow(state);
+  const response: JawResponse = { plane: state.plane, part, ms: Math.round(performance.now() - started) };
   (self as unknown as Worker).postMessage(response, [part.buffer]);
 };

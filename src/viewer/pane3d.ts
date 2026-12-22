@@ -63,9 +63,8 @@ const VIEWPOINTS: [string, string, number, number][] = [
 
 type Mode = 'rotate' | 'pan' | 'zoom' | 'level' | 'implant' | 'paint';
 
-/** A painted stroke is sampled this often along its length and across the brush (pixels), up to this many marks. */
-const PAINT_STEP = 4;
-const PAINT_MOST = 6000;
+/** The most places along one painted stroke that are followed into the model. */
+const PAINT_MOST = 4000;
 
 /** How far the pointer must move (pixels) before a press on an implant counts as dragging it. */
 const DRAG_PX = 3;
@@ -104,6 +103,8 @@ export class Pane3D {
   /** Brush radius in view pixels, the stroke being painted (view pixels), and where the pointer is. */
   private brush = 9;
   private stroke: [number, number][] | null = null;
+  /** Working space for a stroke: which voxels it has already taken. */
+  private painting: Uint8Array | null = null;
   private hoverAt: [number, number] | null = null;
   /** The red tint on the graphics card: what the paint would take away. */
   private tinted: Uint8Array | null = null;
@@ -185,7 +186,6 @@ export class Pane3D {
     this.actionSelect.addEventListener('change', () => {
       // Let go of the keyboard, so that Enter applies and does not open this list again.
       this.actionSelect.blur();
-      this.jaws.retarget(this.paintTo());
       this.controls();
     });
     const size = child('label', 'pane-adjust-brush', adjust);
@@ -477,7 +477,7 @@ export class Pane3D {
 
   /** Does what was painted: the red part leaves this jaw. False when there is nothing ready to apply. */
   applyPaint(): boolean {
-    return this.fixing && this.jaws.apply();
+    return this.fixing && this.jaws.apply(this.paintTo());
   }
 
   /** Esc while adjusting: first drops paint that has not been applied, then leaves adjusting. True if it did either. */
@@ -494,40 +494,64 @@ export class Pane3D {
   }
 
   /**
-   * Turns a stroke on the picture into marks on the model: under every part of the brush, the
-   * place where the line of sight first meets what is showing.
+   * Turns a stroke on the picture into the voxels it paints. The brush is the circle on screen,
+   * pushed into the model: it takes everything of the jaw on show that lies under the circle,
+   * from the surface under the pointer to a depth equal to the circle's width. So a small brush
+   * trims a thin layer and a large one takes more, and nothing outside the circle is touched.
    */
-  private marksUnder(stroke: [number, number][]): { at: Vec3; dir: Vec3; to: 1 | 2 | 4 }[] {
+  private voxelsUnder(stroke: [number, number][]): Int32Array {
     const v = this.volume;
-    if (!v) return [];
+    if (!v || this.part === 'all') return new Int32Array(0);
+    const showing = this.part === 'lower' ? 1 : 2;
     const mm = v.voxelMm;
-    const to = this.paintTo();
+    const [ni, nj] = v.dims;
+    const c = this.camera();
     const r = this.brush;
+    // Places along the stroke, half a brush apart.
     const points: [number, number][] = [stroke[0]];
-    for (let s = 1; s < stroke.length; s++) {
-      const [x0, y0] = stroke[s - 1];
-      const [x1, y1] = stroke[s];
-      const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / PAINT_STEP);
-      for (let q = 1; q <= n; q++) points.push([x0 + ((x1 - x0) * q) / n, y0 + ((y1 - y0) * q) / n]);
+    const gap = Math.max(2, r / 2);
+    for (let q = 1; q < stroke.length; q++) {
+      const [x0, y0] = points[points.length - 1];
+      const [x1, y1] = stroke[q];
+      const n = Math.floor(Math.hypot(x1 - x0, y1 - y0) / gap);
+      for (let e = 1; e <= n; e++) points.push([x0 + ((x1 - x0) * e) / n, y0 + ((y1 - y0) * e) / n]);
     }
-    const seen = new Set<number>();
-    const marks: { at: Vec3; dir: Vec3; to: 1 | 2 | 4 }[] = [];
-    for (const [px, py] of points) {
-      for (let dy = -r; dy <= r; dy += PAINT_STEP) {
-        for (let dx = -r; dx <= r; dx += PAINT_STEP) {
-          if (dx * dx + dy * dy > r * r || marks.length >= PAINT_MOST) continue;
-          const hit = this.pick(px + dx, py + dy);
-          if (!hit) continue;
-          const at: Vec3 = [Math.floor(hit[0] / mm[0]), Math.floor(hit[1] / mm[1]), Math.floor(hit[2] / mm[2])];
-          const key = at[0] + v.dims[0] * (at[1] + v.dims[1] * at[2]);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const d = this.ray(px + dx, py + dy).dir;
-          marks.push({ at, dir: unit([d[0] / mm[0], d[1] / mm[1], d[2] / mm[2]]), to });
+    // Where the middle of the brush misses (a thin strand, an edge), a few places round it are tried.
+    const probes: [number, number][] = [[0, 0]];
+    for (const f of [0.5, 0.9]) for (let a = 0; a < 4; a++) probes.push([Math.cos((a * Math.PI) / 2) * r * f, Math.sin((a * Math.PI) / 2) * r * f]);
+    const scratch = this.painting?.length === v.data.length ? this.painting : (this.painting = new Uint8Array(v.data.length));
+    const out: number[] = [];
+    for (const [px, py] of points.slice(0, PAINT_MOST)) {
+      let hit: Vec3 | null = null;
+      for (const [ox, oy] of probes) if ((hit = this.pick(px + ox, py + oy))) break;
+      if (!hit) continue;
+      const { origin, dir } = this.ray(px, py);
+      // The brush's size in the scan at the depth of what it touches, and how far along the line
+      // of sight it reaches: from just in front of the surface to one brush-width behind it.
+      const R = Math.max(0.75 * Math.min(...mm), r * ((2 * dot(add(hit, c.eye, -1), c.forward) * TAN_HALF) / this.rect.h));
+      const t0 = dot(add(hit, origin, -1), dir);
+      const from = t0 - Math.min(R, 1.5);
+      const to = t0 + 2 * R;
+      const lo = [0, 1, 2].map((a) => Math.max(0, Math.floor((Math.min(origin[a] + dir[a] * from, origin[a] + dir[a] * to) - R) / mm[a])));
+      const hi = [0, 1, 2].map((a) => Math.min(v.dims[a] - 1, Math.floor((Math.max(origin[a] + dir[a] * from, origin[a] + dir[a] * to) + R) / mm[a])));
+      for (let k = lo[2]; k <= hi[2]; k++) {
+        for (let j = lo[1]; j <= hi[1]; j++) {
+          for (let i = lo[0]; i <= hi[0]; i++) {
+            const dx = (i + 0.5) * mm[0] - origin[0];
+            const dy = (j + 0.5) * mm[1] - origin[1];
+            const dz = (k + 0.5) * mm[2] - origin[2];
+            const t = dx * dir[0] + dy * dir[1] + dz * dir[2];
+            if (t < from || t > to || dx * dx + dy * dy + dz * dz - t * t > R * R) continue;
+            const p = i + ni * (j + nj * k);
+            if (scratch[p] || this.jaws.partAt(i, j, k) !== showing) continue;
+            scratch[p] = 1;
+            out.push(p);
+          }
         }
       }
     }
-    return marks;
+    for (const p of out) scratch[p] = 0;
+    return Int32Array.from(out);
   }
 
   /** Puts the right copy of the scan on the graphics card, and the controls in step with it. */
@@ -541,7 +565,7 @@ export class Pane3D {
         this.stale = true;
       }
       // What the paint would take away is shown in red until it is applied or dropped.
-      const going = this.fixing && this.part !== 'all' ? this.jaws.going(this.part === 'lower' ? 1 : 2) : null;
+      const going = this.fixing && this.part !== 'all' ? this.jaws.going() : null;
       if ((going?.mask ?? null) !== this.tinted) {
         this.tinted = going?.mask ?? null;
         this.renderer.setTint(this.tinted);
@@ -567,15 +591,13 @@ export class Pane3D {
     this.undoButton.hidden = !(this.fixing && this.jaws.corrections > 0);
     this.el.classList.toggle('fixing', this.fixing);
     this.adjustBar.hidden = !this.fixing;
-    const going = this.fixing && this.part !== 'all' ? this.jaws.going(this.part === 'lower' ? 1 : 2) : null;
+    const going = this.fixing && this.part !== 'all' ? this.jaws.going() : null;
     const removing = this.actionSelect.value === 'remove';
     this.applyButton.hidden = !this.jaws.painted;
-    this.applyButton.disabled = !going || this.jaws.busy;
-    this.adjustNote.textContent = !this.jaws.painted
+    this.applyButton.disabled = !going;
+    this.adjustNote.textContent = !going
       ? 'Right-drag to paint what does not belong'
-      : !going || this.jaws.busy
-        ? 'Working out what that takes…'
-        : going.mm3 < 0.5
+      : going.mm3 < 0.5
           ? 'Nothing there to take'
           : `The red part (${going.mm3 < 100 ? going.mm3.toFixed(0) + ' mm³' : (going.mm3 / 1000).toFixed(1) + ' cm³'}) will be ${removing ? 'removed' : 'moved'}`;
   }
@@ -898,14 +920,20 @@ export class Pane3D {
       // A press without movement is a click on the model: take the slice views there.
       if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
         // While adjusting, a click is one dab of the brush.
-        if (this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) this.jaws.paint(this.marksUnder([[d.x, d.y]]));
+        if (this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) {
+          // A click on paint takes that stroke off again; anywhere else it is one dab of the brush.
+          const hit = this.pick(d.x, d.y);
+          const mm = this.volume.voxelMm;
+          const at = hit ? Math.floor(hit[0] / mm[0]) + this.volume.dims[0] * (Math.floor(hit[1] / mm[1]) + this.volume.dims[1] * Math.floor(hit[2] / mm[2])) : -1;
+          if (at < 0 || !this.jaws.unpaint(at)) this.jaws.paint(this.voxelsUnder([[d.x, d.y]]));
+        }
         else {
           const hit = this.pick(d.x, d.y);
           if (hit) this.host.navigateMm(hit);
         }
       }
       if (d && d.mode === 'paint' && this.stroke) {
-        if (ev.type === 'pointerup') this.jaws.paint(this.marksUnder(this.stroke));
+        if (ev.type === 'pointerup') this.jaws.paint(this.voxelsUnder(this.stroke));
         this.stroke = null;
         this.host.invalidate();
       }
@@ -986,7 +1014,7 @@ export class Pane3D {
         ? '3D'
         : !this.jaws.ready
           ? '3D  ·  separating the jaws…'
-          : `3D  ·  ${name}${this.along === 'occlusal' ? (this.jaws.plane?.teeth === false ? '  ·  occlusal view, plane estimated' : '  ·  occlusal view') : ''}${this.jaws.busy ? '  ·  updating…' : ''}`;
+          : `3D  ·  ${name}${this.along === 'occlusal' ? (this.jaws.plane?.teeth === false ? '  ·  occlusal view, plane estimated' : '  ·  occlusal view') : ''}`;
     if (this.title.textContent !== title) this.title.textContent = title;
     const can = !!this.volume && this.host.hasJaws();
     if (this.partButtons.hidden === can) this.partButtons.hidden = !can;
