@@ -76,10 +76,11 @@ function remember(key: string, value: string): void {
   }
 }
 
-type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent' | 'sinus';
+type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent' | 'sinus' | 'nerves';
 const SWITCH_KEYS: Record<SwitchId, string> = {
   lines: 'ctv.lines',
-  sinus: 'ctv.sinus',
+  sinus: 'ctv.sinusOutline',
+  nerves: 'ctv.nerves',
   smooth: 'ctv.smooth',
   invert: 'ctv.invert',
   link: 'ctv.linkZoom',
@@ -87,7 +88,7 @@ const SWITCH_KEYS: Record<SwitchId, string> = {
   tips: 'ctv.tips',
   recent: 'ctv.rememberScan',
 };
-const switches: Record<SwitchId, boolean> = { sinus: true, lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
+const switches: Record<SwitchId, boolean> = { sinus: false, nerves: true, lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
 for (const id of Object.keys(switches) as SwitchId[]) {
   const saved = recall(SWITCH_KEYS[id]);
   // Invert is a momentary look, not a preference, so it always starts off.
@@ -125,9 +126,14 @@ try {
       nerveDrawing = status.drawing;
     },
     onSinus(found) {
-      // The switch says what was found, so a scan with no sinus in it is not a silent blank.
-      const note = document.querySelector<HTMLElement>('[data-switch="sinus"] .switch-note');
-      if (note) note.textContent = !found ? '' : found[0] && found[1] ? 'both sinuses found' : found[0] || found[1] ? 'one sinus found' : 'no sinus in this scan';
+      // The Sinus button says what was found, so a scan with no sinus in it is not a silent blank.
+      const button = document.querySelector<HTMLElement>('.rail-btn[data-switch="sinus"]');
+      if (!button) return;
+      const none = !!found && !found[0] && !found[1];
+      button.querySelector('span')!.textContent = none ? 'No sinus' : 'Sinus';
+      button.classList.toggle('nothing', none);
+      const said = !found ? '' : found[0] && found[1] ? ' Both sinuses found.' : none ? ' No sinus was found in this scan.' : ' One sinus found.';
+      button.title = `Sinus: shows or hides the outline of the maxillary sinuses, and how far implants are from them.${said}`;
     },
     onAngleLimit(degrees) {
       remember('ctv.angleLimit', String(degrees));
@@ -163,6 +169,8 @@ try {
   viewer.setCrosshairVisible(switches.lines);
   viewer.setSmooth(switches.smooth);
   viewer.setLinkZoom(switches.link);
+  viewer.setSinusShown(switches.sinus);
+  viewer.setNerveShown(switches.nerves);
 } catch (e) {
   notify(e instanceof Error ? e.message : String(e), 'error');
 }
@@ -653,6 +661,7 @@ function setSwitch(id: SwitchId, on: boolean): void {
   if (id === 'lines') viewer?.setCrosshairVisible(on);
   else if (id === 'smooth') viewer?.setSmooth(on);
   else if (id === 'sinus') viewer?.setSinusShown(on);
+  else if (id === 'nerves') viewer?.setNerveShown(on);
   else if (id === 'invert') viewer?.setInvert(on);
   else if (id === 'link') viewer?.setLinkZoom(on);
   else if (id === 'tips') showTip();

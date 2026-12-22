@@ -73,7 +73,7 @@
               </div>
               <div class="menu-sep"></div>
               <button role="menuitemcheckbox" data-switch="lines"><span>Crosshair lines</span><kbd>X</kbd></button>
-              <button role="menuitemcheckbox" data-switch="sinus" title="Outline the maxillary sinuses on the slices and cross-sections, and their floor on the panoramic"><span>Nerves &amp; sinuses <small class="switch-note"></small></span></button>
+              <button role="menuitemcheckbox" data-switch="nerves" title="Show or hide the nerve canals, without changing them"><span>Nerve canals</span></button>
               <button role="menuitemcheckbox" data-switch="smooth"><span>Smooth image</span><kbd>M</kbd></button>
               <button role="menuitemcheckbox" data-switch="invert"><span>Invert</span><kbd>I</kbd></button>
               <button role="menuitemcheckbox" data-switch="link"><span>Zoom all views together</span><kbd>K</kbd></button>
@@ -107,6 +107,10 @@
             <button class="rail-btn" role="radio" data-tool="nerve" title="Nerve: shows the nerve canals of the lower jaw as the viewer found them, in amber. Drag them until they lie right, then Confirm: they turn green, and implants show their distance to them">
               <svg viewBox="0 0 24 24"><path d="M3 9c4 0 5 6 9 6s5-4 9-4" /><circle cx="12" cy="15" r="2.2" /></svg>
               <span>Nerve</span>
+            </button>
+            <button class="rail-btn" role="switch" data-switch="sinus" title="Sinus: shows or hides the outline of the maxillary sinuses, and how far implants are from them.">
+              <svg viewBox="0 0 24 24"><path d="M5.5 9c1.5-3.5 11.500-3.500 13 0 1.500 3.500 0.800 7.500-2.200 8.500-1.800 0.600-2.800-1.500-4.300-1.500s-2.500 2.100-4.300 1.500C4.700 16.500 4 12.500 5.500 9z" /></svg>
+              <span>Sinus</span>
             </button>
             <button id="more-tools" class="rail-btn rail-more" aria-expanded="false" aria-controls="tools-more" title="More tools: angle, region, cut, and tools that stand in for the mouse wheel and buttons">
               <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>

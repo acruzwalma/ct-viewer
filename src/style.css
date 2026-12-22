@@ -1801,3 +1801,8 @@ kbd {
   color: #ff8787;
   font-weight: 600;
 }
+
+/* The Sinus button when the scan has no sinus to show. */
+.rail-btn.nothing {
+  opacity: 0.55;
+}

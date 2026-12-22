@@ -959,9 +959,15 @@ export class Viewer {
     this.nerve.start(this.vol, this.vol3d, where, plane, unitToValue(this.vol3d.levels.bone + 0.015), (i, j, k) => jaws.partAt(i, j, k) === 1);
   }
 
-  /** Shows or hides the outlines of the sinuses and the nerve canals. */
+  /** Shows or hides the outlines of the sinuses; hidden, implants are not measured against them either. */
   setSinusShown(on: boolean): void {
     this.sinus.shown = on;
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  }
+
+  /** Shows or hides the nerve canals, without changing how they stand. */
+  setNerveShown(on: boolean): void {
     this.nerve.shown = on;
     this.events.onMeasurements(this.listed());
     this.invalidate();
@@ -1870,6 +1876,15 @@ export class Viewer {
       this.pano = image;
       this.panoPane.setImage(image);
       this.sectionPane.setPanorama(image);
+      // A scan opens at its middle height, which in a tall one is far above the teeth: the
+      // cross-sections would then show sinus, not jaw. Unless the user has already moved off
+      // that height, the views go to the height of the bite.
+      const w = this.panes[0].plane!.w;
+      if (this.cross[w] === vol.dims[w] >> 1) {
+        const next: Vec3 = [...this.cross];
+        next[w] = image.biteSlice;
+        this.moveCross(next);
+      }
     } finally {
       this.panoProgress(null);
       this.panoProgress = () => {};

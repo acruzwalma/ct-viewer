@@ -57,12 +57,15 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   starts on paint rubs out the paint under the brush, and Ctrl+Z or Undo takes a stroke or a
   change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
+- A scan opens at its middle height; once the panoramic is ready the views go to the height of
+  the bite instead (unless the user has already moved off the middle), so that the
+  cross-sections start on the jaws and not, in a tall scan, up in the sinuses.
 - The maxillary sinuses, found in the background a few seconds after a scan opens: each is
   outlined where a slice or cross-section cuts it, and its floor is a line on the panoramic. An
   implant near one says how much bone lies between them in the “Implants & measurements” list
   (“sinus 1.8 mm”), in red under 2 mm, or how far its tip has gone in (“0.5 mm into the
-  sinus”). “Sinuses” in the View menu shows or hides the outlines, and says whether both, one
-  or none were found. What is found is the air of the sinus and whatever lines its floor, down
+  sinus”). Sinus, on the tool rail, turns the outlines and those distances on and off (off when the
+  viewer is first used; it remembers the choice), and says whether both, one or none were found. What is found is the air of the sinus and whatever lines its floor, down
   to the bone.
 - The nerve canals of the lower jaw (Nerve, on the tool rail). A few seconds after a scan opens
   the viewer has worked out each canal, from the mental foramen to the lingula: it straightens that side
@@ -83,7 +86,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   (red under 2 mm, or how far it is into the canal), with a line from the selected implant to the
   canal where a view holds both ends. Clicking Nerve again makes them amber and changeable once
   more, and unmeasured until confirmed again; leaving the tool without confirming leaves them
-  amber and locked. “Nerves & sinuses” in the View menu shows or hides both.
+  amber and locked. “Nerve canals” in the View menu hides or shows them without changing them.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a
@@ -118,7 +121,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
   in the background after loading, so switching is immediate.
-- Browse, Distance, Implant and Nerve are always on the tool rail; the rest sit under More tools. A tip line says
+- Browse, Distance, Implant, Nerve and the Sinus switch are always on the tool rail; the rest sit under More tools. A tip line says
   what the current tool does, and a tool that does not apply to a view says so there.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
