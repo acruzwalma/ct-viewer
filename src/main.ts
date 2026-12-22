@@ -3,7 +3,6 @@ import { loadSeries, scanStudy, type Series, type Study } from './dicom/loadStud
 import { Cancelled, WorkerPool } from './dicom/pool';
 import { sourcesFromDrop, sourcesFromFiles, type FileSource } from './dicom/sources';
 import type { SliceHeader } from './dicom/parse';
-import { IdleWatch } from './idle';
 import { allowRead, canPickHandles, filesFromHandle, forgetScan, lastScan, pickFolderHandle, rememberScan, type ScanHandle } from './recent';
 import { contentBounds, type Volume } from './volume';
 import { autoWindow, buildPresets, type Preset } from './viewer/presets';
@@ -226,7 +225,6 @@ function fail(e: unknown, token: number): void {
 
 async function open(pending: Promise<FileSource[]>): Promise<void> {
   if (!viewer) return;
-  setKeepOpen(false);
   const token = ++loadToken;
   pool ??= new WorkerPool();
   pool.cancelQueued();
@@ -617,7 +615,7 @@ const actions: Record<string, () => void> = {
   folder: () => void chooseFolder(),
   files: chooseFiles,
   reopen: () => void reopen(),
-  close: () => closeScan('closed'),
+  close: () => closeScan(),
   reset: () => viewer?.reset(),
   'copy-marks': copyMeasurements,
   'clear-marks': () => viewer?.clearMeasurements(),
@@ -658,41 +656,11 @@ else void forgetScan();
  * Closes the scan by reloading the page: the one way to be sure that every copy of it, in memory,
  * in the workers and on the graphics card, is let go.
  */
-function closeScan(why: 'closed' | 'idle'): void {
+function closeScan(): void {
   document.getElementById('app')!.hidden = true;
-  try {
-    sessionStorage.setItem('ctv.closed', why);
-  } catch {
-    /* only the message after reloading depends on it */
-  }
   location.reload();
 }
 
-const idleBox = $('idle');
-const idle = new IdleWatch({
-  active: () => volume !== null && !loading,
-  warn(state) {
-    idleBox.hidden = state === null;
-    if (state === 'resumed') $('idle-text').textContent = 'Still open. Should this scan stay up while no one is using the viewer?';
-    else if (state !== null) $('idle-text').textContent = `No one has used the viewer for a while. This scan and its measurements close in ${state} s. Move the mouse to continue.`;
-  },
-  close: () => closeScan('idle'),
-});
-
-function setKeepOpen(on: boolean): void {
-  idle.keepOpen = on;
-  $('keep-open').setAttribute('aria-checked', String(on));
-  idle.restart();
-}
-$('keep-open').addEventListener('click', () => setKeepOpen(!idle.keepOpen));
-$('idle-keep').addEventListener('click', () => setKeepOpen(true));
-
-try {
-  if (sessionStorage.getItem('ctv.closed') === 'idle') notify('The scan was closed because the viewer was not used for 15 minutes.');
-  sessionStorage.removeItem('ctv.closed');
-} catch {
-  /* no message */
-}
 $('built').textContent = `Version of ${__BUILT__}`;
 
 // ---- keyboard ---------------------------------------------------------------------------

@@ -78,7 +78,6 @@
               <button role="menuitemcheckbox" data-switch="link"><span>Zoom all views together</span><kbd>K</kbd></button>
               <button role="menuitemcheckbox" data-switch="privacy"><span>Hide patient details</span><kbd>H</kbd></button>
               <button role="menuitemcheckbox" data-switch="tips"><span>Show tips</span></button>
-              <button id="keep-open" role="menuitemcheckbox" aria-checked="false" title="Scans close after 15 minutes without use. Turn this on to leave the current scan up, for example during surgery."><span>Keep this scan open</span></button>
               <div class="menu-sep"></div>
               <button role="menuitem" data-act="reset"><span>Reset all views</span><kbd>R</kbd></button>
               <div class="menu-sep"></div>
@@ -171,10 +170,6 @@
           <div class="bottom-stack">
             <div id="progress-text" class="progress-text" hidden></div>
             <div id="notices" class="notices"></div>
-            <div id="idle" class="notice" role="alert" hidden>
-              <span id="idle-text" class="notice-text"></span>
-              <button id="idle-keep" class="btn">Keep it open</button>
-            </div>
           </div>
           <div id="tip" class="tip" role="status" hidden></div>
           <div id="dropzone" class="dropzone" hidden><div>Drop to open</div></div>
@@ -212,7 +207,7 @@
         </tbody>
       </table>
       <p class="fine">Measurements stay on the slice or cross-section they were drawn on; the list in the top bar jumps back to each one.</p>
-      <p class="fine">Scans stay on this computer. A scan left alone for 15 minutes closes by itself, with a warning first; View → Keep this scan open prevents that.</p>
+      <p class="fine">Scans stay on this computer. Open → Close this scan clears the scan from the screen and from memory.</p>
       <p class="fine">Touch: one finger uses the selected tool, two fingers pinch to zoom and pan, and holding a finger still reads the value under it.</p>
       <p id="built" class="fine"></p>
       <form method="dialog"><button class="btn primary">Close</button></form>

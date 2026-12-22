@@ -58,9 +58,9 @@ npm run dev
 ## Privacy
 
 - Scans are read on the computer and held in memory only. The page has no code that sends data.
-- A scan closes after 15 minutes without use, with a one-minute warning. *Keep this scan open* in
-  the View menu turns that off for the scan on screen. *Close this scan* in the Open menu closes it
-  at once. Both reload the page, so every copy in memory is dropped.
+- *Close this scan* in the Open menu closes a scan at once, by reloading the page, so every copy
+  in memory is dropped. A scan otherwise stays up until it is closed; locking an unattended
+  screen is left to the computer.
 - *Remember last scan* in the Open menu is off by default. When on, the browser keeps a pointer to
   the last folder or file, including its name.
 - The viewer has no accounts and no access log, and does not encrypt anything. Those are left to
@@ -84,7 +84,6 @@ npm run dev
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |
-| `src/idle.ts` | Closes a scan that nobody is using |
 | `vite.config.ts` | Folds each build into one file and writes the office copy's security policy |
 | `src/main.ts` | Page wiring: toolbar, menus, progress, messages, shortcuts |
 
