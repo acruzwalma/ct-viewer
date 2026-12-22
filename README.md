@@ -103,10 +103,18 @@ npm run dev
 
 ## Planned
 
-- 3D: separating the mandible from the rest of the skull automatically
-- 3D: cutting planes, and measuring on the model
-- Intraoral scan overlay
-- Comparing scans of the same patient at different times, aligned and overlaid to show change
-- Viewing the 3D scan in XR glasses
-- Lateral ceph tracing and measurements
-- Assisted interpretation, then virtual implant planning
+The owner's list of future features, in the order they were asked for:
+
+1. Intraoral scan overlay: load an IOS file and overlay it on the CT
+2. Assisted interpretation of each image
+3. Automatic placement of virtual implants in the ideal surgical position
+4. Lateral ceph: upload, tracing and measurements
+5. Comparing two scans of the same patient from different dates, aligned and overlaid to show
+   change, such as bone height around an implant
+6. Viewing the scan in 3D in XR glasses (Xreal Aura)
+7. 3D: separating the mandible from the rest of the skull automatically
+8. Implant outline placed by hand, stored as a 3D object (position, direction, diameter, length)
+   so that items 1, 3 and 5 can build on it
+
+Smaller ideas, not on that list: a magnifier while picking a cut's ends, compressed DICOM,
+measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
