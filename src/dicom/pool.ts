@@ -1,5 +1,6 @@
 // A small fixed pool of loader workers with a shared queue.
 
+import LoaderWorker from './loader.worker.ts?worker&inline';
 import type { SliceHeader } from './parse';
 import type { FileSource } from './sources';
 import type { WorkerRequest, WorkerResponse } from './loader.worker';
@@ -29,7 +30,7 @@ export class WorkerPool {
 
   constructor(size = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 1))) {
     for (let i = 0; i < size; i++) {
-      const w = new Worker(new URL('./loader.worker.ts', import.meta.url), { type: 'module' });
+      const w = new LoaderWorker();
       w.onmessage = (ev: MessageEvent<WorkerResponse>) => this.finish(w, ev.data);
       this.idle.push(w);
     }

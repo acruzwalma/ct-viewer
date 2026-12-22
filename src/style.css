@@ -1112,6 +1112,14 @@ kbd {
   color: var(--text);
 }
 
+#idle .btn {
+  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
 .dropzone {
   position: absolute;
   inset: 8px;

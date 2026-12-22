@@ -43,7 +43,23 @@ npm install
 npm run dev
 ```
 
-`npm run build` writes a static site to `dist/` that can be hosted anywhere.
+`npm run build` writes two self-contained files to `dist/`:
+
+- `CT Viewer.html`, the office copy. Save it on a computer and double-click it; no server or
+  installation is needed. Its content security policy forbids every connection, so the browser
+  refuses any attempt by the page to send or fetch data.
+- `index.html`, the same viewer for hosting on a website.
+
+## Privacy
+
+- Scans are read on the computer and held in memory only. The page has no code that sends data.
+- A scan closes after 15 minutes without use, with a one-minute warning. *Keep this scan open* in
+  the View menu turns that off for the scan on screen. *Close this scan* in the Open menu closes it
+  at once. Both reload the page, so every copy in memory is dropped.
+- *Remember last scan* in the Open menu is off by default. When on, the browser keeps a pointer to
+  the last folder or file, including its name.
+- The viewer has no accounts and no access log, and does not encrypt anything. Those are left to
+  the computer it runs on. Software alone does not make a practice HIPAA compliant.
 
 ## How it is put together
 
@@ -61,7 +77,9 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
-| `src/recent.ts` | Remembers the last opened folder (file-system handle in IndexedDB) |
+| `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |
+| `src/idle.ts` | Closes a scan that nobody is using |
+| `vite.config.ts` | Folds each build into one file and writes the office copy's security policy |
 | `src/main.ts` | Page wiring: toolbar, menus, progress, messages, shortcuts |
 
 ## Current limits
@@ -77,6 +95,7 @@ npm run dev
 
 ## Planned
 
+- 3D: separating the mandible from the rest of the skull automatically
 - 3D: cutting planes, and measuring on the model
 - Cross-sections along the arch
 - Intraoral scan overlay

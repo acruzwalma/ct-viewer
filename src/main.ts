@@ -3,11 +3,14 @@ import { loadSeries, scanStudy, type Series, type Study } from './dicom/loadStud
 import { Cancelled, WorkerPool } from './dicom/pool';
 import { sourcesFromDrop, sourcesFromFiles, type FileSource } from './dicom/sources';
 import type { SliceHeader } from './dicom/parse';
+import { IdleWatch } from './idle';
 import { allowRead, canPickHandles, filesFromHandle, forgetScan, lastScan, pickFolderHandle, rememberScan, type ScanHandle } from './recent';
 import { contentBounds, type Volume } from './volume';
 import { autoWindow, buildPresets, type Preset } from './viewer/presets';
 import type { MeasureSummary } from './viewer/measure';
 import { Viewer, type Context, type Layout, type Tool, type ViewMode } from './viewer/viewer';
+
+declare const __BUILT__: string;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -72,7 +75,7 @@ function remember(key: string, value: string): void {
   }
 }
 
-type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips';
+type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent';
 const SWITCH_KEYS: Record<SwitchId, string> = {
   lines: 'ctv.lines',
   smooth: 'ctv.smooth',
@@ -80,8 +83,9 @@ const SWITCH_KEYS: Record<SwitchId, string> = {
   link: 'ctv.linkZoom',
   privacy: 'ctv.hidePatient',
   tips: 'ctv.tips',
+  recent: 'ctv.rememberScan',
 };
-const switches: Record<SwitchId, boolean> = { lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true };
+const switches: Record<SwitchId, boolean> = { lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
 for (const id of Object.keys(switches) as SwitchId[]) {
   const saved = recall(SWITCH_KEYS[id]);
   // Invert is a momentary look, not a preference, so it always starts off.
@@ -220,6 +224,7 @@ function fail(e: unknown, token: number): void {
 
 async function open(pending: Promise<FileSource[]>): Promise<void> {
   if (!viewer) return;
+  setKeepOpen(false);
   const token = ++loadToken;
   pool ??= new WorkerPool();
   pool.cancelQueued();
@@ -280,6 +285,7 @@ async function show(series: Series, token: number): Promise<void> {
 
   empty.hidden = true;
   controls.hidden = rail.hidden = $('views').hidden = false;
+  document.querySelector<HTMLElement>('[data-act="close"]')!.hidden = false;
   viewer.setVolume(loaded.volume, [presets[0].center, presets[0].width]);
   showTip();
   updateInfo();
@@ -464,6 +470,7 @@ function setSwitch(id: SwitchId, on: boolean): void {
   else if (id === 'invert') viewer?.setInvert(on);
   else if (id === 'link') viewer?.setLinkZoom(on);
   else if (id === 'tips') showTip();
+  else if (id === 'recent') setRemember(on);
   else updateInfo();
 }
 
@@ -553,8 +560,22 @@ function offerReopen(handle: ScanHandle | null): void {
   for (const b of [$('empty-reopen'), document.querySelector<HTMLElement>('[data-act="reopen"]')!]) b.hidden = !handle;
 }
 
+/** The scan now open, if the browser gave a handle to it. Held in memory only. */
+let openHandle: ScanHandle | null = null;
+
+/** Notes where the open scan came from; it is stored only if "Remember last scan" is on. */
 function keep(handle: ScanHandle): void {
-  void rememberScan(handle).then((saved) => saved && offerReopen(handle));
+  openHandle = handle;
+  if (switches.recent) void rememberScan(handle).then((saved) => saved && offerReopen(handle));
+}
+
+function setRemember(on: boolean): void {
+  if (on) {
+    if (openHandle) keep(openHandle);
+  } else {
+    void forgetScan();
+    offerReopen(null);
+  }
 }
 
 async function chooseFolder(): Promise<void> {
@@ -594,6 +615,7 @@ const actions: Record<string, () => void> = {
   folder: () => void chooseFolder(),
   files: chooseFiles,
   reopen: () => void reopen(),
+  close: () => closeScan('closed'),
   reset: () => viewer?.reset(),
   'copy-marks': copyMeasurements,
   'clear-marks': () => viewer?.clearMeasurements(),
@@ -607,6 +629,7 @@ for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.menu [
 
 for (const input of [pickFolder, pickFiles]) {
   input.addEventListener('change', () => {
+    if (input.files?.length) openHandle = null;
     if (input.files?.length) void open(sourcesFromFiles(Array.from(input.files)));
     input.value = '';
   });
@@ -622,7 +645,53 @@ seriesSelect.addEventListener('change', () => {
   show(s, token).catch((e) => fail(e, token));
 });
 
-void lastScan().then(offerReopen);
+// Only browsers that hand out file handles can remember a scan.
+document.querySelector<HTMLElement>('[data-switch="recent"]')!.hidden = !canPickHandles();
+if (switches.recent) void lastScan().then(offerReopen);
+else void forgetScan();
+
+// ---- closing a scan ---------------------------------------------------------------------
+
+/**
+ * Closes the scan by reloading the page: the one way to be sure that every copy of it, in memory,
+ * in the workers and on the graphics card, is let go.
+ */
+function closeScan(why: 'closed' | 'idle'): void {
+  document.getElementById('app')!.hidden = true;
+  try {
+    sessionStorage.setItem('ctv.closed', why);
+  } catch {
+    /* only the message after reloading depends on it */
+  }
+  location.reload();
+}
+
+const idleBox = $('idle');
+const idle = new IdleWatch({
+  active: () => volume !== null && !loading,
+  warn(state) {
+    idleBox.hidden = state === null;
+    if (state === 'resumed') $('idle-text').textContent = 'Still open. Should this scan stay up while no one is using the viewer?';
+    else if (state !== null) $('idle-text').textContent = `No one has used the viewer for a while. This scan and its measurements close in ${state} s. Move the mouse to continue.`;
+  },
+  close: () => closeScan('idle'),
+});
+
+function setKeepOpen(on: boolean): void {
+  idle.keepOpen = on;
+  $('keep-open').setAttribute('aria-checked', String(on));
+  idle.restart();
+}
+$('keep-open').addEventListener('click', () => setKeepOpen(!idle.keepOpen));
+$('idle-keep').addEventListener('click', () => setKeepOpen(true));
+
+try {
+  if (sessionStorage.getItem('ctv.closed') === 'idle') notify('The scan was closed because the viewer was not used for 15 minutes.');
+  sessionStorage.removeItem('ctv.closed');
+} catch {
+  /* no message */
+}
+$('built').textContent = `Version of ${__BUILT__}`;
 
 // ---- keyboard ---------------------------------------------------------------------------
 
@@ -694,6 +763,7 @@ window.addEventListener('drop', (e) => {
   dragDepth = 0;
   dropzone.hidden = true;
 
+  openHandle = null;
   // A single dropped folder or file can be remembered for "Reopen last scan" where supported.
   const items = Array.from(e.dataTransfer.items).filter((i) => i.kind === 'file');
   const asHandle = (items[0] as DataTransferItem & { getAsFileSystemHandle?(): Promise<ScanHandle | null> } | undefined)?.getAsFileSystemHandle;
