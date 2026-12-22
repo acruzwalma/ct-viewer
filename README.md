@@ -118,7 +118,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
   in the background after loading, so switching is immediate.
-- Browse, Distance and Implant are always on the tool rail; the rest sit under More tools. A tip line says
+- Browse, Distance, Implant and Nerve are always on the tool rail; the rest sit under More tools. A tip line says
   what the current tool does, and a tool that does not apply to a view says so there.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
