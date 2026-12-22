@@ -66,12 +66,13 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   to the bone.
 - The nerve canals of the lower jaw (Nerve, under More tools). A few seconds after a scan opens
   the viewer proposes each canal, from the mental foramen to the lingula: it straightens that side
-  of the jaw along the jaw curve at the scan's full detail, works out where the canal should be
-  (its height over the lower border of the jaw and its length, measured from where the ramus
-  begins, as marked by the owner on sixteen canals), looks for the mental foramen as a hollow in
-  the cheek side of the jaw near where the canal should begin, and finds the best unbroken line
-  near that course with a dark middle and a wall above and below. The proposal is drawn dashed where
-  a clear tube was found and faint and dotted where the tracer only joined those stretches up,
+  of the jaw along the jaw curve at the scan's full detail, and four small networks look at it.
+  One says where canal could be at all; one says how much each place looks like canal, seeing it
+  closely and with the jaw around it; one finds the mental foramen and one the lingula. The line
+  is the cheapest unbroken one through the second network's answer, begun at the foramen and
+  ended at the lingula. The networks were learned from cone-beam scans in which clinicians had
+  marked the canals in three dimensions (see Credits). The proposal is drawn dashed where
+  the line lies on what the network takes for canal and faint and dotted where it only joins those stretches up,
   as rings on the slices and cross-sections and as a line on the panoramic. It counts for nothing
   until it is the user's: Accept takes the whole line, and a click on the canal in any slice or
   cross-section pins the line there (it is traced again through every clicked point, and a point
@@ -161,7 +162,7 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
-| `src/viewer/nerve.ts`, `nerve.worker.ts` | Proposing the nerve canals, the user's corrections, and measuring implants against them |
+| `src/viewer/nerve.ts`, `nerve.worker.ts`, `nerve.nets.ts` | Proposing the nerve canals (the learned networks are the numbers in `nerve.nets.ts`), the user's corrections, and measuring implants against them |
 | `src/viewer/sinus.ts`, `sinus.worker.ts` | Finding the maxillary sinuses, outlining them and measuring implants against them |
 | `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
 | `src/dicom/jpegLossless.ts` | Decoder for JPEG Lossless scans |
@@ -208,14 +209,21 @@ npm run dev
   48 sinuses in view. It needs the jaw separation, which now runs in the background as soon as a
   scan is in.
 - The nerve canal proposal is a guess to be checked, not a finding, which is why nothing is
-  measured against it until the user has made it theirs. Against the owner's marks on sixteen
-  canals (eight public scans, clicked on the panoramic, by their own account roughly) it lies
-  2.5 mm away on average up and down, under 3 mm on 12 of the 16; it starts within about 1.4 mm
-  of the marked mental foramen and ends within about 2 mm of the marked lingula; and it finds the
-  foramen by itself on 8 of 16. Those are the same canals its expected course was taken from, so
-  on other scans it will do worse. The canal's own width is not
-  measured: distances assume a 3 mm tube. It follows the panoramic's jaw curve, so it fails where that curve
-  leaves the jaw. Not shown on the 3D model yet.
+  measured against it until the user has made it theirs. How good a guess: the networks were
+  learned from 379 scans of the ToothFairy2 set and scored on 95 others they never saw. On the
+  49 of those kept untouched until the end (98 canals), the line lies 0.7 mm from the middle of
+  the clinician's canal on a typical side (the tracer before it: 5.1 mm), 87% of its length is
+  within 2 mm, 2 sides of 98 are more than 3 mm out, and each end is about 1.2 mm from the
+  marked end (within 3 mm on about nine sides in ten). Run in the viewer itself on 24 of those
+  scans and measured in three dimensions: 0.6 mm on a typical side, 82% of the line inside the
+  marked canal. Against the owner's own rough marks on sixteen canals from other machines
+  (clicked on the panoramic, so up and down only): 1.4 mm on average, under 2 mm on all sixteen.
+  It still goes wrong on some jaws, most often high in the ramus and where the canal is faint,
+  and it has seen few scans from machines other than the set's own. On 6 of the set's 480 scans
+  the viewer could not straighten the jaw at all, and proposes nothing. The canal's own width is
+  not measured: distances assume a 3 mm tube. It follows the panoramic's jaw curve, so it fails
+  where that curve leaves the jaw. It adds about 0.4 MB to the page and about a second and a
+  half of background work per side. Not shown on the 3D model yet.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
   they run along it. On the 3D model an implant is dragged
@@ -227,8 +235,7 @@ npm run dev
   point placed on the panoramic lands in the middle of the jaw, one placed on the model on the
   bone surface: both are starting points to refine on the slices.
 - In a view along an implant that has been turned, the picture may re-level a little when a tilt
-  is let go: it stays on the same plane and the same way round, redrawn for the implant's new line. Nothing detects the nerve canal or the sinus: the
-  clearance line is a distance guide only.
+  is let go: it stays on the same plane and the same way round, redrawn for the implant's new line.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 
 ## Planned
@@ -253,3 +260,18 @@ The owner's list of future features, in the order they were asked for:
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
+
+## Credits
+
+The nerve canal networks in `src/viewer/nerve.nets.ts` were learned from the ToothFairy2 set of
+cone-beam scans with canals marked by clinicians (AImageLab, University of Modena and Reggio
+Emilia; released for the ToothFairy challenges at MICCAI), which is shared under the Creative
+Commons Attribution-ShareAlike 4.0 licence (CC BY-SA 4.0). No scan from the set is in this
+repository; only the numbers learned from them are, and that file is offered under the same
+licence. The work to cite:
+
+- F. Bolelli et al., “Segmenting Maxillofacial Structures in CBCT Volumes”, CVPR 2025.
+- F. Bolelli et al., “Segmenting the Inferior Alveolar Canal in CBCTs Volumes: the ToothFairy
+  Challenge”, IEEE Transactions on Medical Imaging, 2025.
+- M. Cipriano et al., “Deep Segmentation of the Mandibular Canal: a New 3D Annotated Dataset of
+  CBCT Volumes”, IEEE Access, 2022.

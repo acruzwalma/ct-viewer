@@ -1,7 +1,7 @@
 // The mandibular (nerve) canals. Each side of the lower jaw is straightened along the jaw curve
 // at the scan's full detail, a little at a time so the page never waits, and traced in the
-// background (see nerve.worker.ts). What comes back is a proposal, drawn dashed where a clear
-// tube was found. It counts for nothing until the user accepts it, or corrects it by clicking
+// background (see nerve.worker.ts). What comes back is a proposal, drawn dashed where the line
+// lies on what looks like canal. It counts for nothing until the user accepts it, or corrects it by clicking
 // the canal in a few places: the trace then passes through every clicked point.
 
 import NerveWorker from './nerve.worker?worker&inline';
@@ -385,7 +385,8 @@ export class Nerve {
     side.shown = shown;
     let n = 0;
     for (let s = t.first; s <= t.last; s++) n += shown[s];
-    side.state = side.anchors.length || side.all ? 'accepted' : n >= ENOUGH * (t.last - t.first + 1) ? 'proposed' : 'none';
+    // Nothing is proposed when the line found no canal at all (it then runs between no two steps).
+    side.state = side.anchors.length || side.all ? 'accepted' : t.last > t.first && n >= ENOUGH * (t.last - t.first + 1) ? 'proposed' : 'none';
     this.own(side);
     if (this.sides.every((s) => s.line)) this.busy = false;
     this.onChange();
