@@ -7,7 +7,7 @@ import { allowRead, canPickHandles, filesFromHandle, forgetScan, lastScan, pickF
 import { contentBounds, type Volume } from './volume';
 import { autoWindow, buildPresets, type Preset } from './viewer/presets';
 import type { MeasureSummary } from './viewer/measure';
-import { Viewer, type Layout, type Tool } from './viewer/viewer';
+import { Viewer, type Context, type Layout, type Tool, type ViewMode } from './viewer/viewer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -32,6 +32,12 @@ const pickFiles = $<HTMLInputElement>('pick-files');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#tools [data-tool]'));
 const layoutButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#layouts [data-layout]'));
+const viewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#views [data-view]'));
+const moreButton = $('more-tools');
+const moreGroup = $('tools-more');
+const tip = $('tip');
+let currentTool: Tool = 'crosshair';
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -43,6 +49,8 @@ let header: SliceHeader | null = null;
 let presets: Preset[] = [];
 let current: [number, number] | null = null;
 let loadToken = 0;
+/** True from opening a scan until its last slice is in. */
+let loading = false;
 const timings = { scanMs: 0, loadMs: 0 };
 
 // ---- remembered settings ----------------------------------------------------------------
@@ -64,15 +72,16 @@ function remember(key: string, value: string): void {
   }
 }
 
-type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy';
+type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips';
 const SWITCH_KEYS: Record<SwitchId, string> = {
   lines: 'ctv.lines',
   smooth: 'ctv.smooth',
   invert: 'ctv.invert',
   link: 'ctv.linkZoom',
   privacy: 'ctv.hidePatient',
+  tips: 'ctv.tips',
 };
-const switches: Record<SwitchId, boolean> = { lines: true, smooth: true, invert: false, link: true, privacy: false };
+const switches: Record<SwitchId, boolean> = { lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true };
 for (const id of Object.keys(switches) as SwitchId[]) {
   const saved = recall(SWITCH_KEYS[id]);
   // Invert is a momentary look, not a preference, so it always starts off.
@@ -90,17 +99,26 @@ try {
       markPresets();
     },
     onTool(tool) {
+      currentTool = tool;
       for (const b of toolButtons) b.setAttribute('aria-checked', String(b.dataset.tool === tool));
+      // A tool chosen by its key may sit in the closed group: light the button that opens it.
+      const hidden = !!moreGroup.querySelector(`[data-tool="${tool}"]`) && moreGroup.hidden === true;
+      moreButton.classList.toggle('holds-tool', hidden);
+      showTip();
     },
     onLayout(layout) {
       for (const b of layoutButtons) b.setAttribute('aria-checked', String(b.dataset.layout === layout));
     },
     onMeasurements: listMeasurements,
-    onPanoramic(on) {
-      $('pano').setAttribute('aria-pressed', String(on));
+    onView(mode, slicesVisible) {
+      for (const b of viewButtons) b.setAttribute('aria-checked', String(b.dataset.view === mode));
+      // Brightness presets act on the slice views; dim them when none is on screen.
+      presetChips.classList.toggle('is-dim', !slicesVisible);
+      presetChips.title = slicesVisible ? '' : 'Brightness presets apply to the slice views. The panoramic and 3D views have their own controls.';
     },
-    on3D(on) {
-      $('three').setAttribute('aria-pressed', String(on));
+    onContext(c) {
+      context = c;
+      showTip();
     },
   });
   viewer.setTool('crosshair');
@@ -110,6 +128,43 @@ try {
   viewer.setLinkZoom(switches.link);
 } catch (e) {
   notify(e instanceof Error ? e.message : String(e), 'error');
+}
+
+// ---- the tip line -----------------------------------------------------------------------
+
+const TOOL_TIPS: Record<Tool, string> = {
+  crosshair: 'Click to move all views  ·  wheel scrolls slices  ·  right-drag changes brightness  ·  double-click enlarges a view',
+  ruler: 'Drag from one point to the other',
+  angle: 'Drag the first arm into the corner, then click where the second arm ends',
+  roi: 'Drag an ellipse over the area to read its average grey value and size',
+  cut: 'Draw a line across what you want to slice through',
+  scroll: 'Drag up or down to move through slices',
+  window: 'Drag up or down for brightness, left or right for contrast',
+  pan: 'Drag to move the image',
+  zoom: 'Drag up or down to zoom',
+};
+
+/** One line saying what the pointer will do right now, most specific case first. */
+function showTip(): void {
+  const on = switches.tips && !!volume;
+  tip.hidden = !on;
+  tip.parentElement!.classList.toggle('has-tip', on);
+  if (!on) return;
+  const measuring = currentTool === 'ruler' || currentTool === 'angle' || currentTool === 'roi';
+  let text = TOOL_TIPS[currentTool];
+  if (context.pendingAngle) text = 'Click where the second arm ends  ·  Esc cancels';
+  else if (context.over === 'pano') {
+    text = measuring || currentTool === 'cut'
+      ? 'This tool does not work on the panoramic  ·  click a spot to bring the slice views there'
+      : 'Click a spot to bring the slice views there  ·  wheel zooms  ·  right-drag changes its brightness';
+  } else if (context.over === 'three') {
+    text = measuring || currentTool === 'cut'
+      ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
+      : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
+  } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
+  else if (context.over === 'cut' && currentTool === 'crosshair') text = 'Click to bring the slice views here  ·  wheel zooms  ·  measure here as on any view';
+  else if (context.hasCut && currentTool === 'crosshair') text = 'Drag the orange squares to turn the cut, or its line to move it';
+  tip.textContent = text;
 }
 
 // ---- notices and progress ---------------------------------------------------------------
@@ -135,8 +190,18 @@ function setProgress(text: string | null, fraction = 0): void {
   progressFill.style.width = `${Math.round(fraction * 100)}%`;
 }
 
+/** The view switch is unavailable until the whole scan is in. */
+function setLoading(on: boolean): void {
+  loading = on;
+  for (const b of viewButtons) {
+    const other = b.dataset.view !== 'slices';
+    (b as HTMLButtonElement).disabled = on && other;
+  }
+}
+
 function fail(e: unknown, token: number): void {
   if (e instanceof Cancelled || token !== loadToken) return;
+  setLoading(false);
   pool?.cancelQueued();
   setProgress(null);
   notify(e instanceof Error ? e.message : String(e), 'error');
@@ -151,6 +216,7 @@ async function open(pending: Promise<FileSource[]>): Promise<void> {
   pool.cancelQueued();
   notices.replaceChildren();
   setProgress('Reading files…');
+  setLoading(true);
   try {
     const t0 = performance.now();
     const sources = await pending;
@@ -204,8 +270,9 @@ async function show(series: Series, token: number): Promise<void> {
   fillPresets();
 
   empty.hidden = true;
-  controls.hidden = rail.hidden = false;
+  controls.hidden = rail.hidden = $('views').hidden = false;
   viewer.setVolume(loaded.volume, [presets[0].center, presets[0].width]);
+  showTip();
   updateInfo();
   for (const w of loaded.warnings) notify(w);
 
@@ -214,6 +281,9 @@ async function show(series: Series, token: number): Promise<void> {
   if (token !== loadToken) return;
   timings.loadMs = Math.round(performance.now() - t0);
   setProgress(null);
+  setLoading(false);
+  // Get the panoramic and 3D view ready now, quietly, so switching to them is immediate.
+  void viewer.prepareViews();
 
   // Now that every slice is in: frame the anatomy and offer a window fitted to this scan.
   viewer.setContentBounds(contentBounds(loaded.volume));
@@ -384,6 +454,7 @@ function setSwitch(id: SwitchId, on: boolean): void {
   else if (id === 'smooth') viewer?.setSmooth(on);
   else if (id === 'invert') viewer?.setInvert(on);
   else if (id === 'link') viewer?.setLinkZoom(on);
+  else if (id === 'tips') showTip();
   else updateInfo();
 }
 
@@ -423,53 +494,46 @@ document.addEventListener('fullscreenchange', () => {
 
 $('help').addEventListener('click', () => helpDialog.showModal());
 
-// ---- panoramic --------------------------------------------------------------------------
+// ---- switching views --------------------------------------------------------------------
 
-let panoBusy = false;
+let switching = false;
 
-async function togglePanoramic(): Promise<void> {
-  if (!viewer || !volume || panoBusy) return;
-  if (!progress.hidden) {
-    notify('The panoramic can be built once the scan has finished loading.');
-    return;
-  }
-  panoBusy = true;
+async function setView(mode: ViewMode): Promise<void> {
+  if (!viewer || !volume || switching || loading) return;
+  switching = true;
+  const name = mode === 'three' ? 'Preparing 3D' : 'Building panoramic';
   try {
-    await viewer.showPanoramic(!viewer.isPanoramic(), (fraction) => {
+    // Both are prepared in the background after loading, so this is normally immediate.
+    await viewer.setView(mode, (fraction) => {
       if (fraction === null) setProgress(null);
-      else setProgress(`Building panoramic  ${Math.round(fraction * 100)}%`, fraction);
+      else setProgress(`${name}  ${Math.round(fraction * 100)}%`, fraction);
     });
   } catch (e) {
     setProgress(null);
     notify(e instanceof Error ? e.message : String(e));
   } finally {
-    panoBusy = false;
+    switching = false;
   }
 }
 
-$('pano').addEventListener('click', () => void togglePanoramic());
+/** A view's own key toggles it: pressing it again goes back to the slices. */
+const toggleView = (mode: ViewMode) => void setView(viewer?.viewMode() === mode ? 'slices' : mode);
 
-async function toggle3D(): Promise<void> {
-  if (!viewer || !volume || panoBusy) return;
-  if (!progress.hidden) {
-    notify('The 3D view can be built once the scan has finished loading.');
-    return;
-  }
-  panoBusy = true;
-  try {
-    await viewer.show3D(!viewer.is3D(), (fraction) => {
-      if (fraction === null) setProgress(null);
-      else setProgress(`Preparing 3D  ${Math.round(fraction * 100)}%`, fraction);
-    });
-  } catch (e) {
-    setProgress(null);
-    notify(e instanceof Error ? e.message : String(e));
-  } finally {
-    panoBusy = false;
-  }
+for (const b of viewButtons) {
+  b.addEventListener('click', (e) => {
+    void setView(b.dataset.view as ViewMode);
+    // Drop focus after a mouse click so a later key press leaves no stray focus ring.
+    if (e.detail > 0) b.blur();
+  });
 }
 
-$('three').addEventListener('click', () => void toggle3D());
+moreButton.addEventListener('click', () => {
+  moreGroup.hidden = !moreGroup.hidden;
+  moreButton.setAttribute('aria-expanded', String(!moreGroup.hidden));
+  moreButton.classList.toggle('holds-tool', moreGroup.hidden === true && !!moreGroup.querySelector('[aria-checked="true"]'));
+  remember('ctv.moreTools', moreGroup.hidden === true ? '0' : '1');
+});
+if (recall('ctv.moreTools') === '1') moreButton.click();
 
 // ---- choosing what to open --------------------------------------------------------------
 
@@ -545,6 +609,7 @@ seriesSelect.addEventListener('change', () => {
   const token = ++loadToken;
   pool.cancelQueued();
   notices.replaceChildren();
+  setLoading(true);
   show(s, token).catch((e) => fail(e, token));
 });
 
@@ -579,8 +644,12 @@ window.addEventListener('keydown', (e) => {
   else if (key === 'PageDown') viewer?.scrollActive(10);
   else if (key === 'PageUp') viewer?.scrollActive(-10);
   else if (key === 'l') setLayout(viewer?.getLayout() === 'row' ? 'focus' : 'row');
-  else if (key === 'n') void togglePanoramic();
-  else if (key === 't') void toggle3D();
+  else if (key === 'n') toggleView('pano');
+  else if (key === 't') toggleView('three');
+  else if (key === 'v') {
+    const order: ViewMode[] = ['slices', 'pano', 'three'];
+    void setView(order[(order.indexOf(viewer?.viewMode() ?? 'slices') + 1) % 3]);
+  }
   else if (key === 'r') viewer?.reset();
   else if (key === 'f') toggleFullscreen();
   else if (key === 'o') void chooseFolder();

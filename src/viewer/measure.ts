@@ -203,6 +203,11 @@ export class Measurements {
     return [0, 1, 2, 3].map((k) => [(k === 0 || k === 3 ? a : b)[0], (k < 2 ? a : b)[1]] as Point);
   }
 
+  /** True while an angle is waiting for the click that places its second arm. */
+  awaiting(): boolean {
+    return this.pending !== null;
+  }
+
   /** The point being dragged right now, and the plane it is on, for the magnifier. */
   dragging(): { key: string; point: Point } | null {
     const g = this.grab;

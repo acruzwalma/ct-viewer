@@ -29,26 +29,23 @@
         </div>
         <select id="series" class="select" title="Series" hidden></select>
 
+        <div id="views" class="chips views" role="radiogroup" aria-label="View" hidden>
+          <button class="chip" role="radio" data-view="slices" title="The three slice views (V cycles through the views)">Slices</button>
+          <button class="chip" role="radio" data-view="pano" title="Panoramic built from this scan (N)">Panoramic</button>
+          <button class="chip" role="radio" data-view="three" title="3D view of this scan (T)">3D</button>
+        </div>
+
         <div class="spacer"></div>
 
         <div id="controls" class="controls" hidden>
           <div id="presets" class="chips" role="radiogroup" aria-label="Brightness preset"></div>
           <span id="wl" class="wl" title="Window level and width"></span>
 
-          <button id="pano" class="btn" aria-pressed="false" title="Panoramic view built from this scan (N)">
-            <svg viewBox="0 0 24 24"><path d="M3 7c6 3 12 3 18 0v10c-6-3-12-3-18 0z" /></svg>
-            <span>Panoramic</span>
-          </button>
-
-          <button id="three" class="btn" aria-pressed="false" title="3D view of this scan (T)">
-            <svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></svg>
-            <span>3D</span>
-          </button>
-
           <div id="marks-wrap" class="menu-wrap" hidden>
             <button id="marks" class="btn" aria-haspopup="menu" aria-expanded="false" title="Measurements on this scan">
               <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
-              <span id="marks-count" class="keep"></span>
+              <span class="keep">Measurements</span>
+              <span id="marks-count" class="keep count"></span>
               <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
             </button>
             <div id="marks-menu" class="menu menu-right" role="menu" hidden>
@@ -77,6 +74,7 @@
               <button role="menuitemcheckbox" data-switch="invert"><span>Invert</span><kbd>I</kbd></button>
               <button role="menuitemcheckbox" data-switch="link"><span>Zoom all views together</span><kbd>K</kbd></button>
               <button role="menuitemcheckbox" data-switch="privacy"><span>Hide patient details</span><kbd>H</kbd></button>
+              <button role="menuitemcheckbox" data-switch="tips"><span>Show tips</span></button>
               <div class="menu-sep"></div>
               <button role="menuitem" data-act="reset"><span>Reset all views</span><kbd>R</kbd></button>
               <div class="menu-sep"></div>
@@ -90,43 +88,49 @@
       <div class="body">
         <nav id="rail" class="rail" aria-label="Tools" hidden>
           <div id="tools" class="rail-tools" role="radiogroup" aria-label="Tool">
-            <button class="rail-btn" role="radio" data-tool="crosshair" title="Crosshair: click to move all three views (C)">
+            <button class="rail-btn" role="radio" data-tool="crosshair" title="Browse: click to move all three views, wheel to scroll, right-drag for brightness (C)">
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg>
-              <span>Crosshair</span>
-            </button>
-            <button class="rail-btn" role="radio" data-tool="scroll" title="Scroll: drag up or down through slices (S)">
-              <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
-              <span>Scroll</span>
-            </button>
-            <button class="rail-btn" role="radio" data-tool="window" title="Brightness and contrast: drag up/down and left/right (W). Right-drag does this with any tool.">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>
-              <span>Contrast</span>
-            </button>
-            <button class="rail-btn" role="radio" data-tool="pan" title="Pan: drag to move the image (P). Shift-drag does this with any tool.">
-              <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2 9 5M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3" /></svg>
-              <span>Pan</span>
-            </button>
-            <button class="rail-btn" role="radio" data-tool="zoom" title="Zoom: drag up or down (Z). Ctrl-scroll or pinch does this with any tool.">
-              <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 8v5M8 10.5h5" /></svg>
-              <span>Zoom</span>
-            </button>
-            <div class="rail-sep" role="separator"></div>
-            <button class="rail-btn" role="radio" data-tool="cut" title="Cut: draw a line on a view to see the slice through it. Drag its ends to turn or move it (Q)">
-              <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
-              <span>Cut</span>
+              <span>Browse</span>
             </button>
             <button class="rail-btn" role="radio" data-tool="ruler" title="Distance: drag from one point to the other (D)">
               <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
               <span>Distance</span>
             </button>
-            <button class="rail-btn" role="radio" data-tool="angle" title="Angle: drag along the first arm into the corner, then click where the second arm ends (A)">
-              <svg viewBox="0 0 24 24"><path d="M20 19H4L15 5" /><path d="M11 19a7 7 0 0 0-2.2-5.1" /></svg>
-              <span>Angle</span>
+            <button id="more-tools" class="rail-btn rail-more" aria-expanded="false" aria-controls="tools-more" title="More tools: angle, region, cut, and tools that stand in for the mouse wheel and buttons">
+              <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
+              <span>More tools</span>
             </button>
-            <button class="rail-btn" role="radio" data-tool="roi" title="Region: drag an ellipse to read its average grey value and area (E)">
-              <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6" /></svg>
-              <span>Region</span>
-            </button>
+            <div id="tools-more" class="rail-group" hidden>
+              <button class="rail-btn" role="radio" data-tool="angle" title="Angle: drag along the first arm into the corner, then click where the second arm ends (A)">
+                <svg viewBox="0 0 24 24"><path d="M20 19H4L15 5" /><path d="M11 19a7 7 0 0 0-2.2-5.1" /></svg>
+                <span>Angle</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="roi" title="Region: drag an ellipse to read its average grey value and area (E)">
+                <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6" /></svg>
+                <span>Region</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="cut" title="Cut: draw a line on a view to see the slice through it. Drag its ends to turn or move it (Q)">
+                <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
+                <span>Cut</span>
+              </button>
+              <div class="rail-sep" role="separator"></div>
+              <button class="rail-btn" role="radio" data-tool="scroll" title="Scroll: drag up or down through slices (S)">
+                <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
+                <span>Scroll</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="window" title="Brightness and contrast: drag up/down and left/right (W). Right-drag does this with any tool.">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>
+                <span>Contrast</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="pan" title="Pan: drag to move the image (P). Shift-drag does this with any tool.">
+                <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2 9 5M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3" /></svg>
+                <span>Pan</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="zoom" title="Zoom: drag up or down (Z). Ctrl-scroll or pinch does this with any tool.">
+                <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 8v5M8 10.5h5" /></svg>
+                <span>Zoom</span>
+              </button>
+            </div>
           </div>
           <div class="rail-spacer"></div>
           <button id="fullscreen" class="rail-btn" title="Full screen (F)">
@@ -164,6 +168,7 @@
             <div id="progress-text" class="progress-text" hidden></div>
             <div id="notices" class="notices"></div>
           </div>
+          <div id="tip" class="tip" role="status" hidden></div>
           <div id="dropzone" class="dropzone" hidden><div>Drop to open</div></div>
         </main>
       </div>
@@ -177,6 +182,7 @@
           <tr><th>Slider on a view’s right edge</th><td>Jump anywhere in the scan</td></tr>
           <tr><th>Click or drag</th><td>Use the selected tool</td></tr>
           <tr><th>Drag a crosshair line</th><td>Move just that plane</td></tr>
+          <tr><th>Slices, Panoramic, 3D</th><td>The switch in the top bar, or V to step through them. N and T go straight to the panoramic and 3D.</td></tr>
           <tr><th>3D (T)</th><td>Drag to turn the model, wheel to zoom, Shift-drag to move it. Click a point on it to bring the slice views there. Right-drag raises or lowers the level shown.</td></tr>
           <tr><th>Panoramic (N)</th><td>Builds a panoramic from the scan. Click a tooth on it to bring all three views there; the wheel zooms it.</td></tr>
           <tr><th>Cut (Q)</th><td>Draw a line on any view to see the slice through it, standing square to that view. Drag the line’s ends to turn it, or its middle to move it. Measure on the cut as on any view.</td></tr>
@@ -189,7 +195,7 @@
           <tr><th>Ctrl-scroll or pinch</th><td>Zoom at the pointer</td></tr>
           <tr><th>Double-click, or a view’s corner button</th><td>Enlarge that view; again to go back</td></tr>
           <tr><th>↑ ↓ &nbsp;/&nbsp; PgUp PgDn</th><td>Step 1 or 10 slices in the outlined view</td></tr>
-          <tr><th>C &nbsp;S &nbsp;W &nbsp;P &nbsp;Z</th><td>Crosshair, scroll, contrast, pan, zoom tools</td></tr>
+          <tr><th>C &nbsp;S &nbsp;W &nbsp;P &nbsp;Z</th><td>Browse, scroll, contrast, pan, zoom tools</td></tr>
           <tr><th>D &nbsp;A &nbsp;E</th><td>Distance, angle, region (ellipse) tools</td></tr>
           <tr><th>1 – 5</th><td>Brightness presets</td></tr>
           <tr><th>L &nbsp;X &nbsp;M &nbsp;I &nbsp;K</th><td>Layout, crosshair lines, smoothing, invert, linked zoom</td></tr>

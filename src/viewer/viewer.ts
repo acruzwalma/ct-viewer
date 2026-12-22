@@ -21,8 +21,19 @@ export interface ViewerEvents {
   onTool(tool: Tool): void;
   onLayout(layout: Layout): void;
   onMeasurements(list: MeasureSummary[]): void;
-  onPanoramic(on: boolean): void;
-  on3D(on: boolean): void;
+  /** Which main view is showing, and whether the slice views are on screen with it. */
+  onView(mode: ViewMode, slicesVisible: boolean): void;
+  /** What the pointer is over and what is selected, for the tip line. */
+  onContext(context: Context): void;
+}
+
+export type ViewMode = 'slices' | 'pano' | 'three';
+export type Over = 'slice' | 'pano' | 'three' | 'cut' | null;
+export interface Context {
+  over: Over;
+  selected: boolean;
+  pendingAngle: boolean;
+  hasCut: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -154,10 +165,17 @@ export class Viewer {
   /** A cut line being drawn; it becomes the cut when the pointer is released. */
   private cutDraft: CutDef | null = null;
   private loupe: { x: number; y: number } | null = null;
+  private over: Over = null;
+  private lastContext = '';
+  /** In-flight or finished background builds, so a click during one waits for it instead of starting again. */
+  private threeReady: Promise<void> | null = null;
+  private panoReady: Promise<void> | null = null;
+  private threeProgress: ((fraction: number | null) => void) | null = null;
   private marks = new Measurements(
     () => this.vol,
     () => {
       this.events.onMeasurements(this.marks.summary());
+      this.emitContext();
       this.invalidate();
     },
   );
@@ -212,6 +230,7 @@ export class Viewer {
       enlargeBtn.addEventListener('click', () => this.enlarge(pane));
     }
     this.focus = this.active = this.panes[0];
+    for (const p of this.panes) this.watch(p.el, 'slice');
     this.panoPane = new PanoPane(this.grid, this.renderer, {
       tool: () => this.tool,
       crosshair: () => this.cross,
@@ -252,6 +271,8 @@ export class Viewer {
       },
       close: () => this.closeCut(),
     });
+    this.watch(this.panoPane.el, 'pano');
+    this.watch(this.cutPane.el, 'cut');
     this.volumeRenderer = new VolumeRenderer(this.renderer.context);
     this.pane3d = new Pane3D(this.grid, this.volumeRenderer, {
       tool: () => this.tool,
@@ -271,6 +292,7 @@ export class Viewer {
         this.applyLayout();
       },
     });
+    this.watch(this.pane3d.el, 'three');
     this.applyLayout();
 
     new ResizeObserver(() => {
@@ -293,6 +315,7 @@ export class Viewer {
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
     this.cutPane.setVolume(vol);
+    this.threeReady = this.panoReady = null;
     this.pane3d.setVolume(null, vol.axes);
     this.applyLayout();
     this.box = fullBounds(vol);
@@ -438,6 +461,59 @@ export class Viewer {
     };
   }
 
+  // ---- tips and "not here" notes --------------------------------------------------------
+
+  private emitContext(): void {
+    const context: Context = {
+      over: this.over,
+      selected: this.marks.selected !== null,
+      pendingAngle: this.marks.awaiting(),
+      hasCut: this.cutOn,
+    };
+    const key = JSON.stringify(context);
+    if (key === this.lastContext) return;
+    this.lastContext = key;
+    this.events.onContext(context);
+  }
+
+  /** Shows a short message inside a view for a few seconds: why something does not work there. */
+  private note(el: HTMLElement, text: string): void {
+    let box = el.querySelector<HTMLElement>('.pane-note');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'pane-note';
+      box.setAttribute('role', 'status');
+      el.appendChild(box);
+    }
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(Number(box.dataset.timer));
+    box.dataset.timer = String(window.setTimeout(() => (box!.hidden = true), 5000));
+  }
+
+  /** Tracks which view the pointer is over, and explains tools that do not apply to it. */
+  private watch(el: HTMLElement, over: Exclude<Over, null>): void {
+    el.addEventListener('pointerenter', () => {
+      this.over = over;
+      this.emitContext();
+    });
+    if (over === 'slice') return;
+    el.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.button !== 0 || (ev.target as HTMLElement).closest('.pane-tools, .pane-views')) return;
+        const measuring = !!MEASURE_TOOLS[this.tool];
+        if (this.tool === 'cut') this.note(el, 'Draw the cut on one of the slice views.');
+        else if (measuring && over === 'pano') {
+          this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the slice views to this spot: measure there.');
+        } else if (measuring && over === 'three') {
+          this.note(el, 'Measure on the slice views. Click a point on the model to bring the slice views to it.');
+        }
+      },
+      true,
+    );
+  }
+
   // ---- measurements ---------------------------------------------------------------------
 
   /** One view as the measurement layer sees it: its slice and voxel/screen conversions. */
@@ -504,6 +580,7 @@ export class Viewer {
     if (this.marks.selected !== null) {
       this.marks.selected = null;
       this.events.onMeasurements(this.marks.summary());
+      this.emitContext();
       this.invalidate();
     }
   }
@@ -521,6 +598,7 @@ export class Viewer {
     this.marks.selected = id;
     this.moveCross(next);
     this.events.onMeasurements(this.marks.summary());
+    this.emitContext();
     this.invalidate();
   }
 
@@ -636,15 +714,9 @@ export class Viewer {
   async show3D(on: boolean, onProgress: (fraction: number | null) => void): Promise<void> {
     const vol = this.vol;
     if (!vol) return;
-    if (on && !this.vol3d) {
-      try {
-        const built = await buildVolume3D(vol, onProgress);
-        if (this.vol !== vol) return;
-        this.vol3d = built;
-        this.pane3d.setVolume(built, vol.axes);
-      } finally {
-        onProgress(null);
-      }
+    if (on) {
+      await this.prepare3D(onProgress);
+      if (this.vol !== vol || !this.vol3d) return;
     }
     this.panoOn = this.panoMax = false;
     if (on) this.cutOn = this.cutMax = false;
@@ -652,6 +724,52 @@ export class Viewer {
     this.threeMax = false;
     this.maximised = null;
     this.applyLayout();
+  }
+
+  /** Builds the 3D view's copy of the scan if it is not there yet, without showing it. */
+  prepare3D(onProgress?: (fraction: number | null) => void): Promise<void> {
+    const vol = this.vol;
+    if (onProgress) this.threeProgress = onProgress;
+    if (!vol || this.vol3d) {
+      onProgress?.(null);
+      return Promise.resolve();
+    }
+    this.threeReady ??= buildVolume3D(vol, (f) => this.threeProgress?.(f))
+      .then((built) => {
+        if (this.vol !== vol) return;
+        this.vol3d = built;
+        this.pane3d.setVolume(built, vol.axes);
+      })
+      .finally(() => {
+        this.threeProgress?.(null);
+        this.threeProgress = null;
+      });
+    return this.threeReady;
+  }
+
+  /**
+   * Prepares the 3D view and the panoramic in the background once a scan has loaded, so that
+   * switching to either is immediate. Failures are kept for when the view is asked for.
+   */
+  async prepareViews(): Promise<void> {
+    await this.prepare3D().catch(() => {});
+    await this.preparePano().catch(() => {});
+  }
+
+  /** Which main view is showing. */
+  viewMode(): ViewMode {
+    return this.threeOn ? 'three' : this.panoOn ? 'pano' : 'slices';
+  }
+
+  /** Switches between the slice views, the panoramic and the 3D view. */
+  async setView(mode: ViewMode, onProgress: (fraction: number | null) => void): Promise<void> {
+    if (mode === 'three') await this.show3D(true, onProgress);
+    else if (mode === 'pano') await this.showPanoramic(true, onProgress);
+    else {
+      this.panoOn = this.panoMax = this.threeOn = this.threeMax = false;
+      this.maximised = null;
+      this.applyLayout();
+    }
   }
 
   // ---- panoramic ------------------------------------------------------------------------
@@ -665,15 +783,27 @@ export class Viewer {
    * fraction while building and null when done. Rejects if the arch cannot be found.
    */
   async showPanoramic(on: boolean, onProgress: (fraction: number | null) => void): Promise<void> {
-    this.panoProgress = onProgress;
-    if (on && !this.pano) await this.buildPano('standard');
-    if (on && !this.pano) return;
+    if (on) {
+      await this.preparePano(onProgress);
+      if (!this.pano) return;
+    }
     this.threeOn = this.threeMax = false;
     if (on) this.cutOn = this.cutMax = false;
     this.panoOn = on;
     this.panoMax = false;
     this.maximised = null;
     this.applyLayout();
+  }
+
+  /** Builds the panoramic if it is not there yet, without showing it. Rejects if no jaws are found. */
+  preparePano(onProgress?: (fraction: number | null) => void): Promise<void> {
+    if (onProgress) this.panoProgress = onProgress;
+    if (!this.vol || this.pano) {
+      onProgress?.(null);
+      return Promise.resolve();
+    }
+    this.panoReady ??= this.buildPano('standard');
+    return this.panoReady;
   }
 
   private async buildPano(slab: SlabPreset): Promise<void> {
@@ -688,6 +818,7 @@ export class Viewer {
       this.panoPane.setImage(image);
     } finally {
       this.panoProgress(null);
+      this.panoProgress = () => {};
       this.invalidate();
     }
   }
@@ -748,8 +879,9 @@ export class Viewer {
       p.enlargeBtn.setAttribute('aria-label', p.enlargeBtn.title);
     }
     this.events.onLayout(this.layout);
-    this.events.onPanoramic(this.panoOn);
-    this.events.on3D(this.threeOn);
+    const slices = !(this.panoOn && this.panoMax) && !(this.threeOn && this.threeMax) && !(this.cutOn && this.cutMax);
+    this.events.onView(this.threeOn ? 'three' : this.panoOn ? 'pano' : 'slices', slices);
+    this.emitContext();
     this.invalidate();
   }
 
@@ -1122,7 +1254,11 @@ export class Viewer {
         // A click without a drag is not a cut: keep whatever was there before.
         const def = this.cutDraft;
         this.cutDraft = null;
-        if (def && Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) >= 2) this.setCut(def);
+        if (def && Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) >= 2) {
+          this.setCut(def);
+          // One cut at a time: go back to browsing so a stray drag does not replace it.
+          this.setTool('crosshair');
+        }
       }
       // After a pinch, the finger left on the glass should not start dragging the tool.
       this.drag = null;

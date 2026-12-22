@@ -24,6 +24,10 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text. A magnifier appears while a point is placed, and arrow keys nudge it by 0.1 mm.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
+- One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
+  in the background after loading, so switching is immediate.
+- Browse and Distance are always on the tool rail; the rest sit under More tools. A tip line says
+  what the current tool does, and a tool that does not apply to a view says so there.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
 ## Run it
