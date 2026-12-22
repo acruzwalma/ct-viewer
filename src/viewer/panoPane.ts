@@ -32,6 +32,8 @@ export interface PanoHost {
   implantRelease(): void;
   /** The pointer is over this image position with no button down. True while an implant is being aimed. */
   implantHover(col: number, row: number): boolean;
+  /** The wheel was turned over the panoramic: the cross-sections step along the jaw. */
+  wheelSections(delta: number): void;
 }
 
 const SLOT = 3;
@@ -313,8 +315,9 @@ export class PanoPane {
         ev.preventDefault();
         const [x, y] = this.local(ev);
         const px = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 400 : ev.deltaY;
-        // There are no slices to step through here, so the wheel zooms.
-        this.zoomAt(x, y, Math.exp(-clamp(px, -40, 40) * 0.01));
+        // The wheel moves the cross-sections along the jaw, as it does over them; Ctrl-wheel zooms.
+        if (ev.ctrlKey || ev.metaKey) this.zoomAt(x, y, Math.exp(-clamp(px, -40, 40) * 0.01));
+        else this.host.wheelSections(px);
       },
       { passive: false },
     );

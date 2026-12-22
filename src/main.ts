@@ -170,7 +170,7 @@ function showTip(): void {
         ? TOOL_TIPS.implant
         : context.implant
           ? 'Drag the implant to slide it along the jaw  ·  drag the round handle at its tip to tilt it  ·  click elsewhere to move the cross-sections'
-          : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
+          : 'Click a spot to bring the cross-sections there  ·  wheel steps them along the jaw  ·  Ctrl-wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three' && context.fixingJaws && currentTool === 'crosshair') {
     text = 'Click any piece that does not belong to this jaw: it moves to the other one  ·  Ctrl+Z takes it back  ·  drag still turns the model  ·  Esc when done';

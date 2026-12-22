@@ -394,6 +394,7 @@ export class Viewer {
         this.panoDrag = null;
         this.implants.pointerUp();
       },
+      wheelSections: (delta) => this.sectionPane.wheel(delta),
       implantHover: (col, row) => {
         if (!this.implants.placing()) return false;
         this.implants.aim(this.panoPlace(col, row, 0));

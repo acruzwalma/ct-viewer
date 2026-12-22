@@ -18,7 +18,8 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   point on it to bring every view there.
 - Cross-sections along the jaw, beside the panoramic: five upright slices, 2 mm apart and 1 mm
   thick, standing square to the arch at the spot clicked on the panoramic or the axial view,
-  cheek side on the left. The wheel steps them 1 mm along the jaw, and lines on the panoramic
+  cheek side on the left. The wheel, over them or over the panoramic,
+  steps them 1 mm along the jaw (Ctrl-wheel zooms), and lines on the panoramic
   and the axial view show where they are. They are flat planes, so distances and angles
   measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an

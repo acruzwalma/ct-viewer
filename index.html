@@ -17,8 +17,8 @@
             <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
           </button>
           <div id="open-menu" class="menu" role="menu" hidden>
-            <button role="menuitem" data-act="folder"><span>Folder of slices…</span><kbd>O</kbd></button>
-            <button role="menuitem" data-act="files"><span>Files or zip…</span></button>
+            <button role="menuitem" data-act="folder"><span>A folder…</span><kbd>O</kbd></button>
+            <button role="menuitem" data-act="files"><span>A zip or individual files…</span></button>
             <button role="menuitem" data-act="reopen" hidden><span>Reopen last scan</span></button>
             <button role="menuitem" data-act="close" hidden><span>Close this scan</span></button>
             <div class="menu-sep"></div>
@@ -157,12 +157,13 @@
             <div class="empty-card">
               <svg class="empty-icon" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
               <h1>Open a CT scan</h1>
-              <p>Drop a folder of DICOM slices or a zip here, or choose one.</p>
+              <p>Drop the scan’s folder here, or open it.</p>
               <div class="empty-actions">
-                <button id="empty-folder" class="btn primary">Choose folder</button>
-                <button id="empty-files" class="btn">Choose files or zip</button>
+                <button id="empty-folder" class="btn primary">Open a folder</button>
                 <button id="empty-reopen" class="btn" hidden>Reopen last scan</button>
               </div>
+              <p class="empty-hint">Pick the folder itself; the viewer finds the scan inside, however deep.</p>
+              <button id="empty-files" class="empty-link">or open a zip or individual files</button>
               <p class="fine">Scans are read on this device and never uploaded. Not for diagnostic use.</p>
             </div>
           </div>
@@ -194,7 +195,7 @@
           <tr><th>Abutment angles</th><td>“Compare abutment angles” in an implant’s size menu opens a small window you can drag anywhere. It lists the angle between the selected implant’s path of draw and each other implant in the same jaw, and the two furthest apart, and it follows along while you turn or change an abutment or tilt an implant. Angles up to the limit you type in show green, larger ones red. Click a row to compare with that implant instead.</td></tr>
           <tr><th>Occlusal</th><td>With Upper or Lower showing, the Occlusal button snaps the 3D model square onto that jaw’s occlusal plane: the lower jaw from above, the upper from below. The plane is the flat surface that best fits where the teeth meet. An implant whose path of draw is square to that plane shows as a circle; one that leans shows as a streak. Where no teeth of both jaws meet, the plane is the middle of the gap between the jaws and the title says it is estimated.</td></tr>
           <tr><th>All, Upper, Lower</th><td>The three buttons at the top of the 3D view show the whole scan, the upper jaw and skull alone, or the lower jaw alone, each with its own implants. The selected implant stays in view whichever jaw is showing, so its path of draw can be seen against the opposing teeth; “All implants” brings back the rest of the other jaw’s. Everything else works as on the whole scan: turning, clicking a point, placing and dragging implants, Cut. “Look down the path of draw” in an implant’s size menu turns the model to look straight down that implant’s path with only its jaw showing, so you see where the screw channel comes out on the biting surface; pressing the other jaw’s button from there turns the view round to show where that path lands on the opposing teeth. If a piece has ended up with the wrong jaw (most often part of a tooth where teeth bite together), press Fix and click that piece: it moves to the other jaw. Ctrl+Z or Undo takes a click back; Esc finishes.</td></tr>
-          <tr><th>Panoramic (N)</th><td>Builds a panoramic from the scan. Click a tooth on it to bring all three views there; the wheel zooms it.</td></tr>
+          <tr><th>Panoramic (N)</th><td>Builds a panoramic from the scan. Click a tooth on it to bring all three views there; the wheel steps the cross-sections along the jaw, and Ctrl-wheel zooms it.</td></tr>
           <tr><th>Cut (Q)</th><td>Click the two ends of something, on any view or on the 3D model, to get the distance between them and a slice through both; the wheel, or the Turn slider, spins that slice about the line while the line stays put. Or drag a line on a slice view for a slice standing square to it.</td></tr>
           <tr><th>Cross-sections (Panoramic view)</th><td>Click the panoramic or the axial view to bring them to that spot; the wheel steps them 1 mm along the jaw. Cheek side is on the left (B), tongue side on the right (L). They are flat slices, so Distance and Angle give true sizes on them.</td></tr>
           <tr><th>Implant</th><td>Click where the top goes, then where the tip goes, on any view, the panoramic or the 3D model; the length snaps to the nearest size. Double-click for a standard upright 4.0 × 10 mm. Afterwards drag it to move it in the directions that picture shows (along the jaw on the panoramic, cheek to tongue on a cross-section), drag the round handle at its tip to tilt it, and click its label for the size. On the 3D model, drag it to slide it across the picture and drag its round handle to tilt it; turn the model to move it the other way. The dashed line is 1.5 mm of clearance. “View along the implant” in the size menu gives a slice through its whole length that the wheel turns about it. The pink button at the top of the cross-sections brings them to the implant (each click goes to the next one).</td></tr>

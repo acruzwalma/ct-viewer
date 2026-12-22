@@ -529,6 +529,34 @@ export class SectionPane {
     this.host.invalidate();
   }
 
+  /**
+   * The wheel, over these pictures or over the panoramic: steps every cross-section along the
+   * jaw. A mouse wheel moves one step for each notch; a trackpad's small movements add up to steps.
+   */
+  wheel(delta: number): void {
+    if (!this.pano || !this.vol) return;
+    if (this.at === null || this.stale) {
+      // Not yet brought to the crosshair. On screen that is done the usual way; hidden (the
+      // panoramic filling the window), the nearest place along the jaw is near enough to start from.
+      if (this.rect.w >= 2) {
+        this.arrange();
+        this.follow();
+      } else {
+        this.at = clamp(Math.round(((this.pano.fromVoxel(this.host.crosshair()).col - 0.5) * this.pano.mmPerCol) / GRID_MM), 0, this.last());
+      }
+    }
+    let steps: number;
+    if (Math.abs(delta) >= 40) {
+      steps = Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / 100));
+      this.wheelAcc = 0;
+    } else {
+      this.wheelAcc += delta;
+      steps = Math.trunc(this.wheelAcc / 16);
+      this.wheelAcc -= steps * 16;
+    }
+    this.step(steps);
+  }
+
   /** Moves every cross-section along the jaw, and the crosshair with them at its own height. */
   private step(steps: number): void {
     if (this.at === null || !this.pano || !this.vol || !steps) return;
@@ -702,16 +730,7 @@ export class SectionPane {
           return;
         }
         // As on the slice views, the wheel moves through the scan: here, along the jaw.
-        let steps: number;
-        if (Math.abs(delta) >= 40) {
-          steps = Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / 100));
-          this.wheelAcc = 0;
-        } else {
-          this.wheelAcc += delta;
-          steps = Math.trunc(this.wheelAcc / 16);
-          this.wheelAcc -= steps * 16;
-        }
-        this.step(steps);
+        this.wheel(delta);
       },
       { passive: false },
     );
