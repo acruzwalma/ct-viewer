@@ -1,8 +1,9 @@
 // The mandibular (nerve) canals. Each side of the lower jaw is straightened along the jaw curve
 // at the scan's full detail, a little at a time so the page never waits, and traced in the
-// background (see nerve.worker.ts). What comes back is a proposal, drawn dashed where the line
-// lies on what looks like canal. It counts for nothing until the user accepts it, or corrects it by clicking
-// the canal in a few places: the trace then passes through every clicked point.
+// background (see nerve.worker.ts). Nothing is drawn until the user opens the Nerve tool. Then
+// the canals appear in amber, dashed, with handles: they can be dragged on the panoramic and in
+// the cross-sections until they lie right. Confirm makes them the user's: green, solid, locked,
+// and measured against implants. Opening the tool again makes them amber and changeable again.
 
 import NerveWorker from './nerve.worker?worker&inline';
 import type { NerveBlock, NerveRetrace, NerveTrace } from './nerve.worker';
@@ -14,6 +15,8 @@ import type { Volume } from '../volume';
 type Vec3 = [number, number, number];
 
 export const NERVE_COLOR = '#ffaa3c';
+/** A confirmed canal. */
+export const NERVE_SET_COLOR = '#51cf66';
 /** An implant closer to a canal than this (mm) is flagged. */
 export const NERVE_NEAR_MM = 2;
 /** The canal is taken as a tube of this radius (mm) round the traced line. */
@@ -24,11 +27,42 @@ const STEP = 0.3;
 const ALONG = [14, 98];
 const ACROSS = 9;
 const HEIGHT = [-46, 18];
-/** A clicked point makes the line the user's for this far (mm) either side of it, and all the way between two points. */
-const OWN_MM = 5;
+/** A handle is not offered nearer than this (mm) to a point the user has already put on the line; and the two ends are kept at least this far apart. */
+const APART_MM = 5;
+const SHORTEST_MM = 20;
 /** A proposal is shown where a clear tube runs unbroken for this long (mm), and offered at all only if that covers this share of the jaw. */
 const RUN_MM = 6;
 const ENOUGH = 0.4;
+
+export interface NerveStatus {
+  /** Still being traced for the first time. */
+  busy: boolean;
+  /** How many canals there are to show, and how many sides have none. */
+  canals: number;
+  missing: number;
+  /** The Nerve tool is in hand; the canals are confirmed; the user has changed something; a missing canal is being drawn. */
+  editing: boolean;
+  confirmed: boolean;
+  changed: boolean;
+  drawing: boolean;
+}
+
+/** One side's canal for the panoramic: its line as places in the scan (voxels), which steps to draw, and the handles to offer (places in the scan). */
+export interface NerveLine {
+  id: number;
+  points: Float32Array | null;
+  kind: Uint8Array | null;
+  confirmed: boolean;
+  handles: Vec3[];
+}
+
+interface Handle {
+  /** The step it is at; its place among the side's points, or -1 for one only offered; and what it is (0 on the canal, 1 its front end, 2 its back end). */
+  s: number;
+  anchor: number;
+  kind: number;
+  voxel: Vec3;
+}
 
 export interface NerveGap {
   /** Bone between the implant and the canal (mm); negative when the implant reaches into it. */
@@ -55,24 +89,30 @@ interface Side {
   line: Int16Array | null;
   shown: Uint8Array | null;
   points: Float32Array | null;
-  /** For each step: 2 where the line is the user's (accepted, or near or between points they clicked), 1 where it is proposed over a clear tube, 0 where the tracer only joined things up. */
+  /** For each step: 255 where there is no canal to show (in front of its front end, behind its back end), else 1 where the line lies on what looks like canal and 0 where it only joins such stretches up. */
   kind: Uint8Array | null;
-  /** True once the user has accepted the whole line. */
-  all: boolean;
   /** Which way across the block is towards the cheek. */
   cheek: number;
-  /** Where the canal seems to leave the bone (the mental foramen), as a place in the scan (voxels), and the step it is at; null when not found. */
-  foramen: Vec3 | null;
   first: number;
   last: number;
-  /** Points the user clicked, as s, h, d each. */
+  /** The user's points, four numbers each: s, h, d (under 0 when the depth was not given: a point put on the panoramic) and 0 for a point on the canal, 1 for its front end, 2 for its back end. */
   anchors: number[];
-  state: 'none' | 'proposed' | 'accepted';
-  asked: number;
+  /** The user is drawing this side's canal themselves, there being no proposal. */
+  drawn: boolean;
+  state: 'none' | 'proposed';
+  /** A trace has been asked for and not yet answered; and whether the points have changed since. */
+  waiting: boolean;
+  stale: boolean;
 }
 
 export class Nerve {
   shown = true;
+  /** Nothing is drawn until the Nerve tool has been opened on this scan. With the tool in hand the canals can be changed; once confirmed they are the user's, and measured. */
+  private opened = false;
+  private editing = false;
+  private confirmed = false;
+  /** The user is drawing a canal the viewer did not find. */
+  private drawing = false;
   private worker: Worker | null = null;
   private sides: Side[] = [];
   private volume: Volume | null = null;
@@ -87,17 +127,17 @@ export class Nerve {
 
   constructor(private onChange: () => void) {}
 
-  /** How many canals are proposed and how many accepted. */
-  get status(): { proposed: number; accepted: number; busy: boolean } {
-    // A side counts as proposed while any of its line is still only that, and as accepted once any of it is the user's.
-    const has = (s: Side, own: boolean) => s.state !== 'none' && !!s.kind && s.kind.some((k) => k !== 255 && (k === 2) === own);
-    return { proposed: this.sides.filter((s) => has(s, false)).length, accepted: this.sides.filter((s) => has(s, true)).length, busy: this.busy };
+  get status(): NerveStatus {
+    const canals = this.sides.filter((s) => s.state !== 'none').length;
+    return { busy: this.busy, canals, missing: this.sides.length - canals, editing: this.editing, confirmed: this.confirmed && canals > 0, changed: this.sides.some((s) => s.anchors.length > 0), drawing: this.drawing };
   }
 
-  /** The traced lines, for the panoramic: places in the scan (voxels), which steps to draw, and whether still only proposed. */
-  lines(): { points: Float32Array; kind: Uint8Array }[] {
-    if (!this.shown) return [];
-    return this.sides.filter((s) => s.points && s.kind && s.state !== 'none').map((s) => ({ points: s.points!, kind: s.kind! }));
+  /** The canals for the panoramic. */
+  lines(): NerveLine[] {
+    if (!this.shown || !this.opened) return [];
+    return this.sides
+      .map((s, id) => ({ id, points: s.state !== 'none' ? s.points : null, kind: s.kind, confirmed: this.confirmed, handles: this.editing ? this.handles(s).map((h) => h.voxel) : [] }))
+      .filter((l) => l.points || l.handles.length);
   }
 
   stop(): void {
@@ -109,6 +149,7 @@ export class Nerve {
     this.volume = null;
     this.held = null;
     this.busy = false;
+    this.opened = this.editing = this.confirmed = this.drawing = false;
   }
 
   start(volume: Volume, copy: Volume3D, where: JawWhere, plane: OcclusalPlane, bone: number, inLowerJaw: (i: number, j: number, k: number) => boolean): void {
@@ -268,7 +309,7 @@ export class Nerve {
     }
     const half = (ns >> 1) + (rows >> 1) * ns;
     const cheek = (cu[half] - mu) * nu[half] + (cv[half] - mv) * nv[half] > 0 ? 1 : -1;
-    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, all: false, cheek, foramen: null, first: 0, last: 0, points: null, anchors: [], state: 'none', asked: 0 };
+    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, cheek, first: 0, last: 0, points: null, anchors: [], drawn: false, state: 'none', waiting: false, stale: false };
   }
 
   /** Where a sample of a side's block is in the scan, in its voxels. */
@@ -359,8 +400,6 @@ export class Nerve {
     const points = new Float32Array(3 * side.ns);
     for (let s = 0; s < side.ns; s++) points.set(this.place(side, s, t.line[2 * s], t.line[2 * s + 1]), 3 * s);
     side.points = points;
-    // The canal ends at the mental foramen, where one was found: in front of it there is nothing to show, unless the user has marked a point there.
-    side.foramen = t.foramen ? this.place(side, t.foramen[0], t.foramen[1], t.line[2 * t.foramen[0] + 1]) : null;
     side.first = t.first;
     side.last = t.last;
     // Where a clear tube runs under it for long enough to be believed.
@@ -385,61 +424,144 @@ export class Nerve {
     side.shown = shown;
     let n = 0;
     for (let s = t.first; s <= t.last; s++) n += shown[s];
-    // Nothing is proposed when the line found no canal at all (it then runs between no two steps).
-    side.state = side.anchors.length || side.all ? 'accepted' : t.last > t.first && n >= ENOUGH * (t.last - t.first + 1) ? 'proposed' : 'none';
-    this.own(side);
+    // 255: in front of the canal's front end and behind its back end, where there is nothing to show.
+    const kind = Uint8Array.from(shown);
+    kind.fill(255, 0, Math.min(side.ns, t.first));
+    kind.fill(255, Math.min(side.ns, t.last + 1));
+    side.kind = kind;
+    // A canal is offered when enough of the line lies on what looks like one; a line the user has put points on is theirs to judge.
+    side.state = t.last > t.first && (side.anchors.length > 0 || n >= ENOUGH * (t.last - t.first + 1)) ? 'proposed' : 'none';
+    side.waiting = false;
+    if (side.stale) {
+      side.stale = false;
+      this.retrace(t.side);
+    }
     if (this.sides.every((s) => s.line)) this.busy = false;
     this.onChange();
   }
 
-  /** Works out which of a side's line is the user's: all of it once accepted, else near and between the points they clicked. */
-  private own(side: Side): void {
-    if (!side.shown) return;
-    const kind = Uint8Array.from(side.shown);
-    if (side.all) kind.fill(2);
-    else if (side.anchors.length) {
-      const reach = Math.round(OWN_MM / STEP);
-      let first = 1e9;
-      let last = -1e9;
-      for (let q = 0; q < side.anchors.length; q += 3) {
-        first = Math.min(first, side.anchors[q]);
-        last = Math.max(last, side.anchors[q]);
-      }
-      kind.fill(2, Math.max(0, Math.round(first) - reach), Math.min(side.ns, Math.round(last) + reach + 1));
-    }
-    // 255: in front of the mental foramen, where there is no canal to show.
-    kind.fill(255, 0, Math.min(side.ns, side.first));
-    kind.fill(255, Math.min(side.ns, side.last + 1));
-    side.kind = kind;
-  }
-
+  /** Asks for a side's line again, through the user's points. One at a time: a change made meanwhile is sent when the answer is back. */
   private retrace(index: number): void {
     const side = this.sides[index];
     if (!side || !this.worker) return;
+    if (side.waiting) {
+      side.stale = true;
+      return;
+    }
+    side.waiting = true;
     const message: NerveRetrace = { type: 'retrace', side: index, anchors: side.anchors.slice() };
     this.worker.postMessage(message);
   }
 
-  /** Takes every proposed canal as it stands. */
-  accept(): void {
-    for (const side of this.sides) {
-      if (side.state === 'none' || !side.line) continue;
-      side.all = true;
-      side.state = 'accepted';
-      this.own(side);
+  /** The Nerve tool was taken up or put down. Taking it up shows the canals and makes them changeable, and so no longer confirmed. */
+  edit(on: boolean): void {
+    if (on === this.editing) return;
+    this.editing = on;
+    if (on) {
+      this.opened = true;
+      this.confirmed = false;
+    } else {
+      this.drawing = false;
+      this.pointerUp();
     }
     this.onChange();
   }
 
-  /** Forgets the user's points and anything accepted: back to what the viewer proposes. */
+  /** The user is happy with the canals as they stand: from now they are measured against implants. */
+  confirm(): void {
+    if (!this.sides.some((s) => s.state !== 'none')) return;
+    this.confirmed = true;
+    this.drawing = false;
+    this.onChange();
+  }
+
+  /** Forgets the user's changes: back to what the viewer proposes. */
   clear(): void {
     this.sides.forEach((side, index) => {
       side.anchors = [];
-      side.all = false;
-      side.state = 'none';
+      side.drawn = false;
       this.retrace(index);
     });
+    this.drawing = false;
+    this.confirmed = false;
     this.onChange();
+  }
+
+  /** Starts or stops drawing a canal the viewer did not find: clicks on the panoramic then put it down, from the mental foramen to the lingula. */
+  setDrawing(on: boolean): void {
+    this.drawing = on && this.editing;
+    this.onChange();
+  }
+
+  /** The handles of a side: the user's own points, and where there is room a few offered along the line (its two ends and three between). */
+  private handles(side: Side): Handle[] {
+    const out: Handle[] = [];
+    const line = side.line;
+    for (let q = 0; q < side.anchors.length; q += 4) {
+      const s = Math.min(side.ns - 1, Math.max(0, Math.round(side.anchors[q])));
+      const d = side.anchors[q + 2] >= 0 ? side.anchors[q + 2] : line && side.state !== 'none' ? line[2 * s + 1] : (side.nd - 1) / 2;
+      out.push({ s, anchor: q, kind: side.anchors[q + 3], voxel: this.place(side, s, side.anchors[q + 1], d) });
+    }
+    if (side.state === 'none' || !line || side.drawn) return out;
+    const apart = APART_MM / STEP;
+    const offer = (s: number, kind: number) => {
+      if (out.some((h) => Math.abs(h.s - s) < apart || (kind && h.kind === kind))) return;
+      out.push({ s, anchor: -1, kind, voxel: this.place(side, s, line[2 * s], line[2 * s + 1]) });
+    };
+    offer(side.first, 1);
+    offer(side.last, 2);
+    for (const f of [0.25, 0.5, 0.75]) offer(Math.round(side.first + f * (side.last - side.first)), 0);
+    return out;
+  }
+
+  /** A handle is taken in hand. One that was only offered becomes a point of the user's, where the line is; `free` leaves its depth for the line to find. */
+  private take(index: number, h: { s: number; anchor: number; kind: number }, free: boolean): void {
+    const side = this.sides[index];
+    let q = h.anchor;
+    if (q < 0) {
+      const line = side.line!;
+      side.anchors.push(h.s, line[2 * h.s], free ? -1 : line[2 * h.s + 1], h.kind);
+      q = side.anchors.length - 4;
+    }
+    this.held = { side: index, index: q };
+  }
+
+  /** The point in hand goes to a place of its side's block. The canal's ends keep their order, and a point between them stays between. */
+  private move(found: [number, number, number], free: boolean): void {
+    const held = this.held;
+    if (!held) return;
+    const side = this.sides[held.side];
+    const a = side.anchors;
+    const q = held.index;
+    let s = found[0];
+    if (side.drawn) {
+      // Of a canal being drawn, the foremost point is its front end and the hindmost its back end.
+      a[q] = s;
+      this.ends(side);
+    } else if (side.state !== 'none') {
+      const least = Math.round(SHORTEST_MM / STEP);
+      if (a[q + 3] === 1) s = Math.min(s, side.last - least);
+      else if (a[q + 3] === 2) s = Math.max(s, side.first + least);
+      else s = Math.min(side.last - 1, Math.max(side.first + 1, s));
+      a[q] = Math.max(0, Math.min(side.ns - 1, s));
+    }
+    a[q + 1] = found[1];
+    a[q + 2] = free ? -1 : found[2];
+    this.retrace(held.side);
+    this.onChange();
+  }
+
+  private ends(side: Side): void {
+    const a = side.anchors;
+    let lo = 0;
+    let hi = 0;
+    for (let q = 0; q < a.length; q += 4) {
+      a[q + 3] = 0;
+      if (a[q] < a[lo]) lo = q;
+      if (a[q] > a[hi]) hi = q;
+    }
+    if (a.length) a[lo + 3] = 1;
+    if (a.length > 4) a[hi + 3] = 2;
   }
 
   // ---- the plane of a view ---------------------------------------------------------------
@@ -467,9 +589,9 @@ export class Nerve {
     };
   }
 
-  /** Draws each canal where this view cuts it or runs along it; with the tool in hand, the user's points too. */
-  draw(ctx: CanvasRenderingContext2D, view: PaneView, tool: boolean, gap: NerveGap | null): void {
-    if (!this.shown || !this.volume) return;
+  /** Draws each canal where this view cuts it (a ring its own size) or runs along it; with the tool in hand, its handles too. */
+  draw(ctx: CanvasRenderingContext2D, view: PaneView, gap: NerveGap | null): void {
+    if (!this.shown || !this.opened || !this.volume) return;
     const see = this.seen(view);
     ctx.save();
     ctx.beginPath();
@@ -477,82 +599,59 @@ export class Nerve {
     ctx.clip();
     const ring = CANAL_MM * see.perMm;
     const sp = this.volume.spacing;
+    const color = this.confirmed ? NERVE_SET_COLOR : NERVE_COLOR;
     for (const side of this.sides) {
       const pts = side.points;
-      if (!pts || side.state === 'none') continue;
-      // Solid where the line is the user's; dashed where it is proposed over a clear tube; faint
-      // and dotted where the tracer only joined those up.
       const kind = side.kind;
-      if (!kind) continue;
-      const paths = [new Path2D(), new Path2D(), new Path2D()];
-      const mmPer = Math.hypot(sp[0], sp[1], sp[2]) / Math.sqrt(3);
-      let before: [number, number, number] | null = null;
-      for (let s = 0; s < side.ns; s++) {
-        const now = see.at(pts, 3 * s);
-        if (before) {
-          if (kind[s] === 255 || kind[s - 1] === 255) {
-            before = now;
-            continue;
+      if (pts && kind && side.state !== 'none') {
+        // Amber and dashed while it is only proposed (fainter where the line merely joins stretches of canal up); green and solid once confirmed.
+        const paths = [new Path2D(), new Path2D()];
+        const mmPer = Math.hypot(sp[0], sp[1], sp[2]) / Math.sqrt(3);
+        let before: [number, number, number] | null = null;
+        for (let s = 0; s < side.ns; s++) {
+          const now = see.at(pts, 3 * s);
+          if (before && kind[s] !== 255 && kind[s - 1] !== 255) {
+            const path = paths[this.confirmed ? 1 : Math.min(kind[s], kind[s - 1])];
+            if (before[2] * now[2] <= 0 && before[2] !== now[2]) {
+              // The canal passes through the plane here: a ring its own size.
+              const f = before[2] / (before[2] - now[2]);
+              const [x, y] = view.toScreen(before[0] + (now[0] - before[0]) * f, before[1] + (now[1] - before[1]) * f);
+              path.moveTo(x + ring, y);
+              path.arc(x, y, ring, 0, Math.PI * 2);
+            } else if (Math.abs(before[2]) < 1 && Math.abs(now[2]) < 1 && Math.abs(now[2] - before[2]) < 0.35 * STEP * mmPer + 0.05) {
+              // It runs along the plane here: its line.
+              const [x0, y0] = view.toScreen(before[0], before[1]);
+              const [x1, y1] = view.toScreen(now[0], now[1]);
+              path.moveTo(x0, y0);
+              path.lineTo(x1, y1);
+            }
           }
-          const path = paths[Math.min(kind[s], kind[s - 1])];
-          if (before[2] * now[2] <= 0 && before[2] !== now[2]) {
-            // The canal passes through the plane here: a ring its own size.
-            const f = before[2] / (before[2] - now[2]);
-            const [x, y] = view.toScreen(before[0] + (now[0] - before[0]) * f, before[1] + (now[1] - before[1]) * f);
-            path.moveTo(x + ring, y);
-            path.arc(x, y, ring, 0, Math.PI * 2);
-          } else if (Math.abs(before[2]) < 1 && Math.abs(now[2]) < 1 && Math.abs(now[2] - before[2]) < 0.35 * STEP * mmPer + 0.05) {
-            // It runs along the plane here: its line.
-            const [x0, y0] = view.toScreen(before[0], before[1]);
-            const [x1, y1] = view.toScreen(now[0], now[1]);
-            path.moveTo(x0, y0);
-            path.lineTo(x1, y1);
-          }
+          before = now;
         }
-        before = now;
-      }
-      for (const [path, dash, alpha] of [[paths[2], [], 1], [paths[1], [5, 4], 0.9], [paths[0], [1.5, 5], 0.6]] as [Path2D, number[], number][]) {
-        ctx.setLineDash(dash);
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.lineWidth = 4;
-        ctx.stroke(path);
-        ctx.strokeStyle = NERVE_COLOR;
-        ctx.lineWidth = 2;
-        ctx.stroke(path);
-      }
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      // Where the canal seems to leave the bone: a diamond, for the user to check.
-      if (side.foramen) {
-        const p = see.at(side.foramen, 0);
-        if (Math.abs(p[2]) < 1.2) {
-          const [x, y] = view.toScreen(p[0], p[1]);
-          ctx.beginPath();
-          ctx.moveTo(x, y - 7);
-          ctx.lineTo(x + 7, y);
-          ctx.lineTo(x, y + 7);
-          ctx.lineTo(x - 7, y);
-          ctx.closePath();
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        for (const [path, alpha] of [[paths[1], 1], [paths[0], 0.6]] as [Path2D, number][]) {
+          ctx.setLineDash(this.confirmed ? [] : [5, 4]);
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
           ctx.lineWidth = 4;
-          ctx.stroke();
-          ctx.strokeStyle = NERVE_COLOR;
+          ctx.stroke(path);
+          ctx.strokeStyle = color;
           ctx.lineWidth = 2;
-          ctx.stroke();
+          ctx.stroke(path);
         }
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
       }
-      if (tool) {
-        for (let q = 0; q < side.anchors.length; q += 3) {
-          const p = see.at(this.place(side, side.anchors[q], side.anchors[q + 1], side.anchors[q + 2]), 0);
+      if (this.editing) {
+        for (const h of this.handles(side)) {
+          const p = see.at(h.voxel, 0);
           if (Math.abs(p[2]) > 1.5) continue;
           const [x, y] = view.toScreen(p[0], p[1]);
           ctx.beginPath();
-          ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = NERVE_COLOR;
+          ctx.arc(x, y, 5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
           ctx.fill();
-          ctx.strokeStyle = '#1b1206';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.5;
           ctx.stroke();
         }
       }
@@ -597,43 +696,62 @@ export class Nerve {
     return [f.o[0] + f.eu[0] * a + f.ev[0] * b, f.o[1] + f.eu[1] * a + f.ev[1] * b, f.o[2] + f.eu[2] * a + f.ev[2] * b];
   }
 
-  /** With the Nerve tool: picks up a point under the pointer, or puts a new one where the canal was clicked. */
+  /** With the Nerve tool, on a slice or a cross-section: picks up a handle, or the canal's ring where the view cuts it; while a canal is being drawn, puts a point where the click fell. */
   pointerDown(view: PaneView, x: number, y: number, reach: number): 'drag' | null {
-    if (!this.volume || !this.shown) return null;
+    if (!this.volume || !this.shown || !this.editing) return null;
     const see = this.seen(view);
+    const near = Math.max(9, reach);
     for (let index = 0; index < this.sides.length; index++) {
-      const side = this.sides[index];
-      for (let q = 0; q < side.anchors.length; q += 3) {
-        const p = see.at(this.place(side, side.anchors[q], side.anchors[q + 1], side.anchors[q + 2]), 0);
+      for (const h of this.handles(this.sides[index])) {
+        const p = see.at(h.voxel, 0);
+        if (Math.abs(p[2]) > 1.5) continue;
         const [px, py] = view.toScreen(p[0], p[1]);
-        if (Math.abs(p[2]) <= 1.5 && Math.hypot(px - x, py - y) <= Math.max(8, reach)) {
-          this.held = { side: index, index: q };
+        if (Math.hypot(px - x, py - y) <= near) {
+          this.take(index, h, false);
+          this.onChange();
           return 'drag';
         }
       }
     }
-    const voxel = this.voxelAt(view, x, y);
+    const ring = CANAL_MM * see.perMm + 4;
     for (let index = 0; index < this.sides.length; index++) {
       const side = this.sides[index];
-      if (!side.line) continue;
+      const pts = side.points;
+      if (!pts || side.state === 'none') continue;
+      let before = see.at(pts, 3 * side.first);
+      for (let s = side.first + 1; s <= side.last; s++) {
+        const now = see.at(pts, 3 * s);
+        if (before[2] * now[2] <= 0 && before[2] !== now[2]) {
+          const f = before[2] / (before[2] - now[2]);
+          const [px, py] = view.toScreen(before[0] + (now[0] - before[0]) * f, before[1] + (now[1] - before[1]) * f);
+          if (Math.hypot(px - x, py - y) <= ring) {
+            this.take(index, { s: f < 0.5 ? s - 1 : s, anchor: -1, kind: 0 }, false);
+            this.onChange();
+            return 'drag';
+          }
+        }
+        before = now;
+      }
+    }
+    return this.drawing && this.put(this.voxelAt(view, x, y), false) ? 'drag' : null;
+  }
+
+  /** While a canal is being drawn: a new point of it at a place of the scan, on a side that has no canal of the viewer's. */
+  private put(voxel: Vec3, free: boolean): boolean {
+    for (let index = 0; index < this.sides.length; index++) {
+      const side = this.sides[index];
+      if (!side.line || (side.state !== 'none' && !side.drawn)) continue;
       const found = this.find(side, voxel);
       if (!found) continue;
-      // A point at the same step replaces the one that was there.
-      for (let q = 0; q < side.anchors.length; q += 3) {
-        if (Math.abs(side.anchors[q] - found[0]) < 2 / STEP) {
-          side.anchors.splice(q, 3);
-          q -= 3;
-        }
-      }
-      side.anchors.push(...found);
-      side.state = 'accepted';
-      this.own(side);
-      this.held = { side: index, index: side.anchors.length - 3 };
+      side.drawn = true;
+      side.anchors.push(found[0], found[1], free ? -1 : found[2], 0);
+      this.ends(side);
+      this.held = { side: index, index: side.anchors.length - 4 };
       this.retrace(index);
       this.onChange();
-      return 'drag';
+      return true;
     }
-    return null;
+    return false;
   }
 
   active(): boolean {
@@ -643,14 +761,8 @@ export class Nerve {
   pointerMove(view: PaneView, x: number, y: number): void {
     const held = this.held;
     if (!held) return;
-    const side = this.sides[held.side];
-    const found = this.find(side, this.voxelAt(view, x, y));
-    if (!found) return;
-    side.anchors[held.index] = found[0];
-    side.anchors[held.index + 1] = found[1];
-    side.anchors[held.index + 2] = found[2];
-    this.own(side);
-    this.onChange();
+    const found = this.find(this.sides[held.side], this.voxelAt(view, x, y));
+    if (found) this.move(found, false);
   }
 
   pointerUp(): void {
@@ -659,20 +771,45 @@ export class Nerve {
     if (held) this.retrace(held.side);
   }
 
+  /**
+   * On the panoramic, with the Nerve tool: a handle was pressed (its place in that line's list),
+   * or the canal itself at a step, or bare picture (both -1) at a place of the scan. True when
+   * something is now in hand. Points put here leave their depth for the line to find.
+   */
+  pressPano(id: number, handle: number, step: number, voxel: Vec3): boolean {
+    if (!this.editing || !this.shown) return false;
+    const side = this.sides[id];
+    if (side && handle >= 0) {
+      const h = this.handles(side)[handle];
+      if (!h) return false;
+      this.take(id, h, true);
+    } else if (side && step >= 0 && side.state !== 'none' && !side.drawn) this.take(id, { s: step, anchor: -1, kind: 0 }, true);
+    else return this.drawing && this.put(voxel, true);
+    this.onChange();
+    return true;
+  }
+
+  dragPano(voxel: Vec3): void {
+    const held = this.held;
+    if (!held) return;
+    const found = this.find(this.sides[held.side], voxel);
+    if (found) this.move(found, true);
+  }
+
   // ---- implants --------------------------------------------------------------------------
 
   /**
-   * How an implant stands to the nearest accepted canal, or null when none is near. `radius`
+   * How an implant stands to the nearest confirmed canal, or null when none is near or none is confirmed. `radius`
    * gives the implant's outer radius (mm) at a distance (mm) from its top. Places are in mm of the scan.
    */
   forImplant(top: Vec3, dir: Vec3, length: number, radius: (t: number) => number): NerveGap | null {
-    if (!this.volume) return null;
+    if (!this.volume || !this.confirmed) return null;
     const sp = this.volume.spacing;
     let best: NerveGap | null = null;
     for (const side of this.sides) {
       const pts = side.points;
       const kind = side.kind;
-      if (!pts || !kind || side.state !== 'accepted') continue;
+      if (!pts || !kind || side.state === 'none') continue;
       const hop = 1;
       let px = pts[0] * sp[0];
       let py = pts[1] * sp[1];
@@ -681,7 +818,7 @@ export class Nerve {
         const qx = pts[3 * s] * sp[0];
         const qy = pts[3 * s + 1] * sp[1];
         const qz = pts[3 * s + 2] * sp[2];
-        if (kind[s] !== 2 || kind[s - 1] !== 2) {
+        if (kind[s] === 255 || kind[s - 1] === 255) {
           px = qx;
           py = qy;
           pz = qz;
@@ -719,7 +856,7 @@ export class Nerve {
     return best && best.mm <= 15 ? best : null;
   }
 
-  /** What to say of an implant in the list, or null when no accepted canal is near it. */
+  /** What to say of an implant in the list, or null when no confirmed canal is near it. */
   static text(gap: NerveGap | null): { text: string; near: boolean } | null {
     if (!gap) return null;
     if (gap.mm <= 0.05) return { text: gap.mm < -0.05 ? `${(-gap.mm).toFixed(1)} mm into the nerve canal` : 'touches the nerve canal', near: true };

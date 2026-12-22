@@ -97,6 +97,9 @@ for (const id of Object.keys(switches) as SwitchId[]) {
 // ---- viewer -----------------------------------------------------------------------------
 
 let viewer: Viewer | null = null;
+/** Whether a missing nerve canal is being drawn, as the viewer last said. */
+let nerveDrawing = false;
+
 try {
   viewer = new Viewer(stage, {
     onWindow(center, width) {
@@ -108,15 +111,18 @@ try {
       const text = $('nerve-text');
       text.textContent = status.busy
         ? 'Looking for the nerve canals…'
-        : status.accepted && status.proposed
-          ? 'Solid is yours and is measured against implants. Dashed and dotted are still only proposed: click the canal there, or Accept the rest.'
-          : status.accepted
-            ? `${status.accepted === 2 ? 'Both canals' : 'One canal'} accepted. Click a canal to mark another point, or drag a point.`
-            : status.proposed
-              ? `${status.proposed === 2 ? 'Two canals' : 'One canal'} proposed: dashed where clear, dotted where unsure. Accept, or click the canal in a cross-section to correct it.`
-              : 'No canal found. Click the canal in two to four cross-sections along the jaw.';
-      ($('nerve-accept') as HTMLButtonElement).hidden = !status.proposed;
-      ($('nerve-clear') as HTMLButtonElement).hidden = !status.accepted;
+        : status.drawing
+          ? 'Click along the canal on the panoramic, from the mental foramen to the lingula. A point can be dragged.'
+          : status.canals
+            ? `${status.missing ? 'One canal found. ' : ''}Drag a handle, or the canal itself, until it lies right: on the panoramic, or its ring in a cross-section. Then Confirm.`
+            : 'No canal was found in this scan.';
+      const draw = $('nerve-draw') as HTMLButtonElement;
+      draw.hidden = status.busy || !status.missing;
+      draw.textContent = status.drawing ? 'Stop drawing' : 'Draw canal';
+      draw.setAttribute('aria-pressed', String(status.drawing));
+      ($('nerve-clear') as HTMLButtonElement).hidden = !status.changed;
+      ($('nerve-confirm') as HTMLButtonElement).hidden = status.busy || !status.canals;
+      nerveDrawing = status.drawing;
     },
     onSinus(found) {
       // The switch says what was found, so a scan with no sinus in it is not a silent blank.
@@ -164,7 +170,7 @@ try {
 // ---- the tip line -----------------------------------------------------------------------
 
 const TOOL_TIPS: Record<Tool, string> = {
-  nerve: 'Click the nerve canal in a cross-section to mark it there (two to four places along the jaw)  ·  drag a point to move it  ·  click elsewhere to move the views',
+  nerve: 'Drag a handle or the canal on the panoramic, or its ring in a cross-section  ·  Confirm when it lies right  ·  click elsewhere to move the views',
   crosshair: 'Click to move all views  ·  wheel scrolls slices  ·  right-drag changes brightness  ·  double-click enlarges a view',
   ruler: 'Click one point, then the other  ·  or drag between them  ·  the magnifier shows the exact spot',
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
@@ -526,7 +532,7 @@ function implantRow(m: MeasureSummary): HTMLElement {
     go.append(sinus);
   }
   if (im.nerve) {
-    // The same for the nerve canal, once the user has accepted one.
+    // The same for the nerve canal, once the user has confirmed it.
     const nerve = document.createElement('span');
     nerve.className = im.nerve.near ? 'mark-where mark-nerve near' : 'mark-where mark-nerve';
     nerve.textContent = im.nerve.text;
@@ -946,5 +952,6 @@ window.addEventListener('drop', (e) => {
   },
 };
 
-$('nerve-accept').addEventListener('click', () => viewer?.acceptNerves());
+$('nerve-confirm').addEventListener('click', () => viewer?.confirmNerves());
+$('nerve-draw').addEventListener('click', () => viewer?.drawNerve(!nerveDrawing));
 $('nerve-clear').addEventListener('click', () => viewer?.clearNerves());

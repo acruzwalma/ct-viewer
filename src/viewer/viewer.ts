@@ -9,7 +9,7 @@ import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
 import { Sinus } from './sinus';
 import { unitToValue } from './volume3d';
-import { Nerve, type NerveGap } from './nerve';
+import { Nerve, type NerveGap, type NerveStatus } from './nerve';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
@@ -32,8 +32,8 @@ export interface ViewerEvents {
   onView(mode: ViewMode, slicesVisible: boolean): void;
   /** What the pointer is over and what is selected, for the tip line. */
   onContext(context: Context): void;
-  /** How many nerve canals are proposed and accepted, and whether they are still being traced. */
-  onNerve(status: { proposed: number; accepted: number; busy: boolean }): void;
+  /** How the nerve canals stand: found or not, being changed, confirmed. */
+  onNerve(status: NerveStatus): void;
   /** Which of the two sinuses were found, or null while that is not known. */
   onSinus(found: [boolean, boolean] | null): void;
   /** The limit the user set in the abutment angles window, to be remembered. */
@@ -263,7 +263,7 @@ export class Viewer {
     this.events.onMeasurements(this.listed());
     this.invalidate();
   });
-  /** The nerve canals of the lower jaw: proposed in the background, then the user's to accept or correct. */
+  /** The nerve canals of the lower jaw: proposed in the background, shown with the Nerve tool, the user's to correct and confirm. */
   readonly nerve = new Nerve(() => {
     this.events.onNerve(this.nerve.status);
     this.events.onMeasurements(this.listed());
@@ -273,7 +273,7 @@ export class Viewer {
     // While an implant waits for its tip, the next click anywhere is that tip, whatever lies under it.
     hit: (view, x, y, reach) => (this.tool === 'nerve' ? true : null) ?? (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
     pointerDown: (view, x, y, tool, reach) => {
-      // With the Nerve tool a click marks the canal, or picks up a point already on it; anywhere else it is an ordinary click.
+      // With the Nerve tool a press takes a handle or the canal's ring in hand; anywhere else it is an ordinary click.
       if (this.tool === 'nerve') return this.nerve.pointerDown(view, x, y, reach);
       // A measurement waiting for its next point takes the click; otherwise implants come first.
       if (!this.marks.awaiting() || this.implants.placing()) {
@@ -299,7 +299,7 @@ export class Viewer {
     hover: (view, x, y, reach) => (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
       this.sinus.draw(ctx, view);
-      this.nerve.draw(ctx, view, this.tool === 'nerve', this.nerveGapShown());
+      this.nerve.draw(ctx, view, this.nerveGapShown());
       this.implants.draw(ctx, view);
       this.marks.draw(ctx, view);
     },
@@ -379,6 +379,11 @@ export class Viewer {
       sections: () => this.sectionPane.marks(),
       sinusFloor: () => this.sinus.floor(),
       nerves: () => this.nerve.lines(),
+      nervePress: (id, handle, step, col, row) => !!this.pano && this.nerve.pressPano(id, handle, step, this.pano.toVoxel(col, row)),
+      nerveDrag: (col, row) => {
+        if (this.pano) this.nerve.dragPano(this.pano.toVoxel(col, row));
+      },
+      nerveRelease: () => this.nerve.pointerUp(),
       implants: () => this.implantEnds(),
       implantPress: (id, part, col, row) => {
         if (id === null || part === null || this.implants.placing()) {
@@ -621,6 +626,7 @@ export class Viewer {
     this.vol3d = null;
     this.sinus.stop();
     this.nerve.stop();
+    if (this.tool === 'nerve') this.setTool('crosshair');
     this.events.onSinus(null);
     this.events.onNerve(this.nerve.status);
     this.angles.hide();
@@ -693,6 +699,7 @@ export class Viewer {
       this.implants.cancel();
     }
     this.tool = tool;
+    this.nerve.edit(tool === 'nerve');
     this.grid.dataset.tool = tool;
     this.events.onTool(tool);
   }
@@ -928,9 +935,15 @@ export class Viewer {
     return im ? this.nerveGap(im) : null;
   }
 
-  /** Takes the proposed nerve canals as they stand; or forgets the user's points and starts again from the proposal. */
-  acceptNerves(): void {
-    this.nerve.accept();
+  /** Confirms the nerve canals as they stand (and puts the Nerve tool down, which locks them); or forgets the user's changes and starts again from the proposal. */
+  confirmNerves(): void {
+    this.nerve.confirm();
+    if (this.nerve.status.confirmed) this.setTool('crosshair');
+  }
+
+  /** Starts or stops drawing a canal the viewer did not find. */
+  drawNerve(on: boolean): void {
+    this.nerve.setDrawing(on);
   }
 
   clearNerves(): void {

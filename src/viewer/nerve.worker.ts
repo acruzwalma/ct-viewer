@@ -47,7 +47,11 @@ export interface NerveBlock {
 export interface NerveRetrace {
   type: 'retrace';
   side: number;
-  /** Clicked points, as s, h, d for each. */
+  /**
+   * The user's points, four numbers each: s, h, d and what the point is (0 a point on the canal,
+   * 1 its front end, 2 its back end). A d under 0 means the depth across the jaw was not given
+   * (a point put on the panoramic): the line takes the best depth there itself.
+   */
   anchors: number[];
 }
 
@@ -176,6 +180,8 @@ interface Kept {
 }
 
 const kept = new Map<number, Kept>();
+/** How many steps each side's block has, for answering about a side nothing could be made of. */
+const sizes = new Map<number, number>();
 
 function prepare(b: NerveBlock): Kept | null {
   const n = (nets ??= read());
@@ -183,10 +189,17 @@ function prepare(b: NerveBlock): Kept | null {
   // A common scale for the values: from the jaw's own bone, a quarter of the way up and near the top.
   let count = 0;
   for (let l = 0; l < jaw.length; l++) count += jaw[l];
-  if (count < 14000) return null;
+  // (Where the lower jaw was not made out, any bone in the block has to do.)
+  let of: (l: number) => boolean = (l) => jaw[l] === 1;
+  if (count < 14000) {
+    count = 0;
+    for (let l = 0; l < values.length; l++) if (values[l] >= b.bone) count++;
+    if (count < 14000) return null;
+    of = (l) => values[l] >= b.bone;
+  }
   const sample = new Float32Array(Math.ceil(count / 7));
-  for (let l = 0, c = 0, q = 0; l < jaw.length; l++) {
-    if (!jaw[l]) continue;
+  for (let l = 0, c = 0, q = 0; l < values.length; l++) {
+    if (!of(l)) continue;
     if (c++ % 7 === 0) sample[q++] = values[l];
   }
   sample.sort();
@@ -362,25 +375,36 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
   const { ns, nd, mh, md, steps, cost, score } = k;
   const slice = mh * md;
   const stride = n.stride;
-  // Clicked points, as the line's step and the cell there. The line may only pass through them.
-  const pins = new Map<number, [number, number, number, number, number]>();
+  // The user's points, as the line's step and the cell there. The line may only pass through them;
+  // where a point gives no depth, at its height at any depth.
+  const pins = new Map<number, { h: number; d: number; s: number; rawH: number; rawD: number }>();
   let firstPin = 1e9;
   let lastPin = -1;
-  for (let q = 0; q + 2 < anchors.length; q += 3) {
+  let front = -1;
+  let back = -1;
+  for (let q = 0; q + 3 < anchors.length; q += 4) {
     const e = Math.min(steps - 1, Math.max(0, Math.round((anchors[q] - 0.5) / 2 / stride)));
     const h = (anchors[q + 1] - 0.5) / 2;
+    const free = anchors[q + 2] < 0;
     const d = ((k.cheek > 0 ? anchors[q + 2] : nd - 1 - anchors[q + 2]) - 0.5) / 2;
-    pins.set(e, [Math.min(mh - 1, Math.max(0, Math.round(h))), Math.min(md - 1, Math.max(0, Math.round(d))), anchors[q], anchors[q + 1], anchors[q + 2]]);
+    pins.set(e, { h: Math.min(mh - 1, Math.max(0, Math.round(h))), d: free ? -1 : Math.min(md - 1, Math.max(0, Math.round(d))), s: anchors[q], rawH: anchors[q + 1], rawD: anchors[q + 2] });
     firstPin = Math.min(firstPin, e);
     lastPin = Math.max(lastPin, e);
+    if (anchors[q + 3] === 1) front = front < 0 ? e : Math.min(front, e);
+    if (anchors[q + 3] === 2) back = Math.max(back, e);
   }
-  // The line starts at the foramen, or at a point the user has clicked in front of it, or else at the front of the block.
-  const foramen = k.foramen && firstPin >= k.foramen[0] ? k.foramen : null;
-  const e0 = foramen ? foramen[0] : k.foramen ? firstPin : 0;
-  const len = steps - e0;
+  if (back >= 0 && back <= Math.max(front, 0)) back = -1;
+  // The line starts where the user put its front end; else at the foramen, or at a point they have put in front of it; else at the front of the block.
+  const foramen = front < 0 && k.foramen && firstPin >= k.foramen[0] ? k.foramen : null;
+  const e0 = front >= 0 ? front : foramen ? foramen[0] : k.foramen ? firstPin : 0;
+  // And it stops where they put its back end.
+  const len = (back >= 0 ? back + 1 : steps) - e0;
   const own = (e: number, h: number, d: number): number => {
     const pin = pins.get(e);
-    if (pin) return Math.abs(h - pin[0]) <= 1 && Math.abs(d - pin[1]) <= 1 ? -50 : 1e6;
+    if (pin) {
+      if (pin.d < 0) return Math.abs(h - pin.h) <= 1 ? cost[d + md * h + slice * e] - 50 : 1e6;
+      return Math.abs(h - pin.h) <= 1 && Math.abs(d - pin.d) <= 1 ? -50 : 1e6;
+    }
     if (e === e0 && foramen) return cost[d + md * h + slice * e] + (Math.abs(h - foramen[1]) <= 3 && Math.abs(d - foramen[2]) <= 3 ? 0 : 50);
     return cost[d + md * h + slice * e];
   };
@@ -446,9 +470,9 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
   let first = 0;
   let last = -1;
   const vote = (q: number) => Math.min(3, Math.max(-3, on[q])) - n.sure;
-  if (foramen) {
+  if (foramen || front >= 0) {
     let sum = 0;
-    let most = n.least;
+    let most = front >= 0 ? -1e30 : n.least;
     for (let q = 0; q < len; q++) {
       sum += vote(q);
       if (sum > most) {
@@ -475,11 +499,16 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
     }
   }
   // The lingula, where one was found well behind the start, is where the line ends.
-  if (last >= 0 && k.lingula && k.lingula[0] - (e0 + first) >= SHORTEST_MM / 0.6 / stride) last = k.lingula[0] - e0;
+  if (last >= 0 && back < 0 && k.lingula && k.lingula[0] - (e0 + first) >= SHORTEST_MM / 0.6 / stride) last = k.lingula[0] - e0;
+  // The user's own ends come before all of that.
+  if (front >= 0) first = 0;
+  if (back >= 0) last = len - 1;
   if (lastPin >= 0) {
     first = last < 0 ? firstPin - e0 : Math.min(first, firstPin - e0);
     last = Math.max(last, lastPin - e0);
   }
+  first = Math.max(0, first);
+  last = Math.min(len - 1, last);
 
   // Back to the block's own steps: smoothed a little, then laid between the line's steps.
   const smooth = (p: Float32Array) => {
@@ -506,9 +535,9 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
   }
   // Through each clicked point exactly, easing back to the line over 3 mm either way.
   for (const pin of pins.values()) {
-    const s0 = Math.min(ns - 1, Math.max(0, Math.round(pin[2])));
-    const offH = pin[3] - exact[2 * s0];
-    const offD = pin[4] - exact[2 * s0 + 1];
+    const s0 = Math.min(ns - 1, Math.max(0, Math.round(pin.s)));
+    const offH = pin.rawH - exact[2 * s0];
+    const offD = pin.rawD < 0 ? 0 : pin.rawD - exact[2 * s0 + 1];
     for (let s = Math.max(0, s0 - 10); s <= Math.min(ns - 1, s0 + 10); s++) {
       const w = 1 - Math.abs(s - s0) / 10;
       exact[2 * s] += offH * w;
@@ -528,18 +557,19 @@ self.onmessage = (e: MessageEvent<NerveBlock | NerveRetrace>) => {
   const started = performance.now();
   const m = e.data;
   if (m.type === 'block') {
+    sizes.set(m.side, m.ns);
     const k = prepare(m);
     if (k) kept.set(m.side, k);
-    else {
-      kept.delete(m.side);
-      // Too little jaw in this block to judge by: nothing is proposed.
-      const none: NerveTrace = { side: m.side, line: new Int16Array(2 * m.ns), clear: new Uint8Array(m.ns), foramen: null, first: 0, last: 0, ms: Math.round(performance.now() - started) };
-      (self as unknown as Worker).postMessage(none, [none.line.buffer, none.clear.buffer]);
-      return;
-    }
+    else kept.delete(m.side);
   }
   const k = kept.get(m.side);
-  if (!k) return;
+  if (!k) {
+    // Too little bone in this block to judge by: no canal, whatever is asked.
+    const ns = sizes.get(m.side) ?? 0;
+    const none: NerveTrace = { side: m.side, line: new Int16Array(2 * ns), clear: new Uint8Array(ns), foramen: null, first: 0, last: 0, ms: Math.round(performance.now() - started) };
+    (self as unknown as Worker).postMessage(none, [none.line.buffer, none.clear.buffer]);
+    return;
+  }
   const answer = trace(k, m.anchors, m.side, started);
   (self as unknown as Worker).postMessage(answer, [answer.line.buffer, answer.clear.buffer]);
 };

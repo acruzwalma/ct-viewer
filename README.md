@@ -64,24 +64,26 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   sinus”). “Sinuses” in the View menu shows or hides the outlines, and says whether both, one
   or none were found. What is found is the air of the sinus and whatever lines its floor, down
   to the bone.
-- The nerve canals of the lower jaw (Nerve, under More tools). A few seconds after a scan opens
-  the viewer proposes each canal, from the mental foramen to the lingula: it straightens that side
+- The nerve canals of the lower jaw (Nerve, on the tool rail). A few seconds after a scan opens
+  the viewer has worked out each canal, from the mental foramen to the lingula: it straightens that side
   of the jaw along the jaw curve at the scan's full detail, and four small networks look at it.
   One says where canal could be at all; one says how much each place looks like canal, seeing it
   closely and with the jaw around it; one finds the mental foramen and one the lingula. The line
   is the cheapest unbroken one through the second network's answer, begun at the foramen and
   ended at the lingula. The networks were learned from cone-beam scans in which clinicians had
-  marked the canals in three dimensions (see Credits). The proposal is drawn dashed where
-  the line lies on what the network takes for canal and faint and dotted where it only joins those stretches up,
-  as rings on the slices and cross-sections and as a line on the panoramic. It counts for nothing
-  until it is the user's: Accept takes the whole line, and a click on the canal in any slice or
-  cross-section pins the line there (it is traced again through every clicked point, and a point
-  can be dragged). What is the user's is drawn solid: all of it after Accept, otherwise 5 mm
-  either side of each clicked point and everything between two points. Only that is measured:
-  an implant near it says “nerve 2.4 mm” in the list (red under 2 mm, or how far it is into the
-  canal), and the selected implant shows a line to the canal where a view holds both ends. The
-  canal is taken as a tube 3 mm across round the traced line. “Nerves & sinuses” in the View menu
-  shows or hides both.
+  marked the canals in three dimensions (see Credits). Nothing is drawn until Nerve is clicked.
+  Then both canals appear in amber, dashed, at their own width (3 mm), with round handles: the two
+  ends and a few between. Dragging a handle, or the canal itself, on the panoramic moves it there
+  and the line is found again through it at once (the depth across the jaw is left to the
+  networks); dragging its ring in a cross-section sets the depth too; dragging an end handle moves
+  where the canal starts or stops. “Back to proposal” forgets the changes. A side with no canal
+  found offers “Draw canal”: clicks along the canal on the panoramic, from the mental foramen to
+  the lingula, put it down. Confirm, one button for both sides, makes the canals the user's: green,
+  solid, locked, and measured. Only then does an implant near one say “nerve 2.4 mm” in the list
+  (red under 2 mm, or how far it is into the canal), with a line from the selected implant to the
+  canal where a view holds both ends. Clicking Nerve again makes them amber and changeable once
+  more, and unmeasured until confirmed again; leaving the tool without confirming leaves them
+  amber and locked. “Nerves & sinuses” in the View menu shows or hides both.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a

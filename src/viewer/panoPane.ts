@@ -2,7 +2,7 @@
 // links it to the three slice views (click a tooth to bring every view to it).
 
 import { SINUS_COLOR } from './sinus';
-import { NERVE_COLOR } from './nerve';
+import { CANAL_MM, NERVE_COLOR, NERVE_SET_COLOR, type NerveLine } from './nerve';
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
 import { ABUTMENT_COLOR, IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
@@ -10,8 +10,15 @@ import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
 export interface PanoHost {
-  /** The nerve canals as lines of places in the scan (voxels), and for each place 2 where the line is the user's, 1 where it is proposed over a clear tube, 0 where it is only joined up. */
-  nerves(): { points: Float32Array; kind: Uint8Array }[];
+  /** The nerve canals: each one's line, whether confirmed, and with the Nerve tool in hand its handles. */
+  nerves(): NerveLine[];
+  /**
+   * With the Nerve tool: a press on a canal's handle (its place in that canal's list), on the canal
+   * itself at a step of its line, or on bare picture (both -1), at an image position. True when taken.
+   */
+  nervePress(id: number, handle: number, step: number, col: number, row: number): boolean;
+  nerveDrag(col: number, row: number): void;
+  nerveRelease(): void;
   /** The floor of each sinus as places of the scan (voxels); empty when there is none to draw. */
   sinusFloor(): Vec3[][];
   /** The tool selected on the rail, by name. */
@@ -51,7 +58,7 @@ const MAX_ZOOM = 30;
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
 const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>';
 
-type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'implant';
+type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'implant' | 'nerve';
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -216,6 +223,67 @@ export class PanoPane {
     return null;
   }
 
+  /** A canal's line on the screen, for the steps it runs between: x and y for each, and the step the first is. */
+  private nerveLine(nerve: NerveLine): (Float32Array & { from?: number }) | null {
+    const im = this.image;
+    if (!im || !nerve.points || !nerve.kind) return null;
+    let placed = this.nerveOf.get(nerve.points);
+    if (!placed || placed.image !== im) {
+      const at = new Float32Array((nerve.points.length / 3) * 2);
+      for (let q = 0; q < nerve.points.length / 3; q++) {
+        const p = im.fromVoxel([nerve.points[3 * q], nerve.points[3 * q + 1], nerve.points[3 * q + 2]]);
+        at[2 * q] = p.col * im.mmPerCol;
+        at[2 * q + 1] = p.row * im.mmPerRow;
+      }
+      placed = { image: im, at };
+      this.nerveOf.set(nerve.points, placed);
+    }
+    let first = 0;
+    while (first < nerve.kind.length && nerve.kind[first] === 255) first++;
+    let last = nerve.kind.length - 1;
+    while (last > first && nerve.kind[last] === 255) last--;
+    if (last <= first) return null;
+    const out: Float32Array & { from?: number } = new Float32Array(2 * (last - first + 1));
+    for (let q = first; q <= last; q++) {
+      const [x, y] = this.toScreen(placed.at[2 * q], placed.at[2 * q + 1]);
+      out[2 * (q - first)] = x;
+      out[2 * (q - first) + 1] = y;
+    }
+    out.from = first;
+    return out;
+  }
+
+  /** What of the nerve canals lies under a place on the screen: a handle, or a canal's band at a step of its line. */
+  private nerveAt(x: number, y: number): { id: number; handle: number; step: number } | null {
+    const im = this.image;
+    if (!im) return null;
+    const nerves = this.host.nerves();
+    for (const nerve of nerves) {
+      for (let h = 0; h < nerve.handles.length; h++) {
+        const p = im.fromVoxel(nerve.handles[h]);
+        const [hx, hy] = this.toScreen(p.col * im.mmPerCol, p.row * im.mmPerRow);
+        if (Math.hypot(hx - x, hy - y) <= 11) return { id: nerve.id, handle: h, step: -1 };
+      }
+    }
+    const reach = Math.max(7, CANAL_MM * this.scale() + 3);
+    for (const nerve of nerves) {
+      if (!nerve.handles.length) continue;
+      const line = this.nerveLine(nerve);
+      if (!line) continue;
+      let best = -1;
+      let least = reach;
+      for (let q = 0; q < line.length / 2; q++) {
+        const d = Math.hypot(line[2 * q] - x, line[2 * q + 1] - y);
+        if (d <= least) {
+          least = d;
+          best = q;
+        }
+      }
+      if (best >= 0) return { id: nerve.id, handle: -1, step: best + (line.from ?? 0) };
+    }
+    return null;
+  }
+
   private bind(): void {
     const e = this.el;
     const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools');
@@ -238,6 +306,17 @@ export class PanoPane {
       if (ev.button === 1 || ev.shiftKey) mode = 'pan';
       else if (ev.button === 2) mode = 'window';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
+      if (mode === 'navigate' && tool === 'nerve') {
+        // With the Nerve tool a handle or the canal itself is taken in hand, or a point of a canal being drawn is put down.
+        const hit = this.nerveAt(x, y);
+        const [col, row] = this.spot(x, y);
+        if (this.host.nervePress(hit?.id ?? -1, hit?.handle ?? -1, hit?.step ?? -1, col, row)) {
+          this.drag = { mode: 'nerve', x, y, ax: x, ay: y };
+          e.style.cursor = 'grabbing';
+          ev.preventDefault();
+          return;
+        }
+      }
       if (mode === 'navigate') {
         // An implant under the pointer is picked up, and the Implant tool places one here;
         // otherwise the click moves the other views to this spot.
@@ -265,7 +344,8 @@ export class PanoPane {
       if (!this.drag && !this.pinch && ev.pointerType !== 'touch') {
         const [col, row] = this.spot(x, y);
         const hit = onControl(ev) || this.host.implantHover(col, row) ? null : this.implantAt(x, y);
-        e.style.cursor = hit ? (hit.part === 'tip' ? TURN_CURSOR : 'move') : '';
+        const nerve = !onControl(ev) && this.host.tool() === 'nerve' && this.nerveAt(x, y);
+        e.style.cursor = nerve ? 'grab' : hit ? (hit.part === 'tip' ? TURN_CURSOR : 'move') : '';
       }
       if (this.pinch && this.pointers.size >= 2) {
         const [a, b] = [...this.pointers.values()];
@@ -290,6 +370,9 @@ export class PanoPane {
       else if (d.mode === 'implant') {
         const [col, row] = this.spot(x, y);
         this.host.implantDrag(col, row, this.rect.x + x, this.rect.y + y);
+      } else if (d.mode === 'nerve') {
+        const [col, row] = this.spot(x, y);
+        this.host.nerveDrag(col, row);
       } else if (d.mode === 'pan') {
         const s = this.scale();
         this.panX -= dx / s;
@@ -311,6 +394,10 @@ export class PanoPane {
       if (this.drag?.mode === 'implant') {
         const [x, y] = this.local(ev);
         this.host.implantRelease(this.rect.x + x, this.rect.y + y);
+      }
+      if (this.drag?.mode === 'nerve') {
+        this.host.nerveRelease();
+        e.style.cursor = '';
       }
       this.drag = null;
       this.host.tag(0, 0, null);
@@ -453,47 +540,67 @@ export class PanoPane {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    // The nerve canals, dashed while they are only proposed.
+    // The nerve canals, each as a band its own width: amber and dashed while proposed, green and solid once confirmed.
     for (const nerve of this.host.nerves()) {
-      let placed = this.nerveOf.get(nerve.points);
-      if (!placed || placed.image !== im) {
-        const at = new Float32Array((nerve.points.length / 3) * 2);
-        for (let q = 0; q < nerve.points.length / 3; q++) {
-          const p = im.fromVoxel([nerve.points[3 * q], nerve.points[3 * q + 1], nerve.points[3 * q + 2]]);
-          at[2 * q] = p.col * im.mmPerCol;
-          at[2 * q + 1] = p.row * im.mmPerRow;
-        }
-        placed = { image: im, at };
-        this.nerveOf.set(nerve.points, placed);
-      }
-      // Solid where it is the user's, dashed where proposed over a clear tube, faint and dotted elsewhere.
-      for (const which of [2, 1, 0]) {
+      const color = nerve.confirmed ? NERVE_SET_COLOR : NERVE_COLOR;
+      const line = this.nerveLine(nerve);
+      if (line && line.length >= 4) {
+        const n = line.length / 2;
+        const half = CANAL_MM * this.scale();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        let pen = false;
-        for (let q = 0; q < nerve.kind.length; q += 2) {
-          const [sx, sy] = this.toScreen(placed.at[2 * q], placed.at[2 * q + 1]);
-          if (nerve.kind[q] === which) {
-            if (pen) ctx.lineTo(sx, sy);
-            else ctx.moveTo(sx, sy);
-            pen = true;
-          } else {
-            // The line stops at this point, which belongs to another kind.
-            if (pen) ctx.lineTo(sx, sy);
-            pen = false;
+        for (let q = 0; q < n; q++) ctx.lineTo(line[2 * q], line[2 * q + 1]);
+        ctx.globalAlpha = nerve.confirmed ? 0.2 : 0.14;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2 * half;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        // Its two edges, each the line moved half the canal's width to one side.
+        const edges = new Path2D();
+        for (const sign of [-1, 1]) {
+          for (let q = 0; q < n; q++) {
+            const a = Math.max(0, q - 4);
+            const b = Math.min(n - 1, q + 4);
+            const tx = line[2 * b] - line[2 * a];
+            const ty = line[2 * b + 1] - line[2 * a + 1];
+            const tl = Math.hypot(tx, ty) || 1;
+            const x = line[2 * q] - (sign * half * ty) / tl;
+            const y = line[2 * q + 1] + (sign * half * tx) / tl;
+            if (q) edges.lineTo(x, y);
+            else edges.moveTo(x, y);
           }
         }
-        ctx.lineJoin = 'round';
-        ctx.setLineDash(which === 2 ? [] : which === 1 ? [5, 4] : [1.5, 5]);
-        ctx.globalAlpha = which === 0 ? 0.6 : 1;
+        // And round each end.
+        for (const [q, o] of [[0, Math.min(n - 1, 4)], [n - 1, Math.max(0, n - 5)]]) {
+          const turn = Math.atan2(line[2 * q + 1] - line[2 * o + 1], line[2 * q] - line[2 * o]);
+          edges.moveTo(line[2 * q] + half * Math.cos(turn - Math.PI / 2), line[2 * q + 1] + half * Math.sin(turn - Math.PI / 2));
+          edges.arc(line[2 * q], line[2 * q + 1], half, turn - Math.PI / 2, turn + Math.PI / 2);
+        }
+        ctx.lineCap = 'butt';
+        ctx.setLineDash(nerve.confirmed ? [] : [7, 5]);
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3.5;
+        ctx.stroke(edges);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.stroke(edges);
+        ctx.setLineDash([]);
+      }
+      for (const voxel of nerve.handles) {
+        const p = im.fromVoxel(voxel);
+        const [x, y] = this.toScreen(p.col * im.mmPerCol, p.row * im.mmPerRow);
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.lineWidth = 4.5;
         ctx.stroke();
-        ctx.strokeStyle = NERVE_COLOR;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
       }
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
     }
     const sections = this.host.sections();
     if (sections) {
