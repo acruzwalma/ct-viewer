@@ -73,7 +73,7 @@
               </div>
               <div class="menu-sep"></div>
               <button role="menuitemcheckbox" data-switch="lines"><span>Crosshair lines</span><kbd>X</kbd></button>
-              <button role="menuitemcheckbox" data-switch="sinus" title="Outline the maxillary sinuses on the slices and cross-sections, and their floor on the panoramic"><span>Sinuses <small class="switch-note"></small></span></button>
+              <button role="menuitemcheckbox" data-switch="sinus" title="Outline the maxillary sinuses on the slices and cross-sections, and their floor on the panoramic"><span>Nerves &amp; sinuses <small class="switch-note"></small></span></button>
               <button role="menuitemcheckbox" data-switch="smooth"><span>Smooth image</span><kbd>M</kbd></button>
               <button role="menuitemcheckbox" data-switch="invert"><span>Invert</span><kbd>I</kbd></button>
               <button role="menuitemcheckbox" data-switch="link"><span>Zoom all views together</span><kbd>K</kbd></button>
@@ -116,6 +116,10 @@
               <button class="rail-btn" role="radio" data-tool="roi" title="Region: drag an ellipse to read its average grey value and area (E)">
                 <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6" /></svg>
                 <span>Region</span>
+              </button>
+              <button class="rail-btn" role="radio" data-tool="nerve" title="Nerve: the viewer proposes each nerve canal of the lower jaw as a dashed line. Accept it, or click the canal in a few cross-sections to correct it; implants then show their distance to it">
+                <svg viewBox="0 0 24 24"><path d="M3 9c4 0 5 6 9 6s5-4 9-4" /><circle cx="12" cy="15" r="2.2" /></svg>
+                <span>Nerve</span>
               </button>
               <button class="rail-btn" role="radio" data-tool="cut" title="Cut: click the two ends of something, on any view or the 3D model, to measure between them and slice through both. Or drag a line across a slice (Q)">
                 <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
@@ -180,6 +184,12 @@
               </div>
               <p class="fine">Scans are read on this device and never uploaded. Not for diagnostic use.</p>
             </div>
+          </div>
+
+          <div id="nerve-bar" class="nerve-bar" hidden>
+            <span id="nerve-text">Looking for the nerve canals…</span>
+            <button id="nerve-accept" class="btn primary" hidden>Accept</button>
+            <button id="nerve-clear" class="btn" hidden>Clear</button>
           </div>
 
           <div class="bottom-stack">

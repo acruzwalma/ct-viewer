@@ -8,6 +8,8 @@ import {
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
 import { Sinus } from './sinus';
+import { unitToValue } from './volume3d';
+import { Nerve, type NerveGap } from './nerve';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
@@ -18,7 +20,7 @@ import { SectionPane } from './sectionPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
 import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 
-export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | 'implant' | MeasureKind;
+export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | 'implant' | 'nerve' | MeasureKind;
 export type Layout = 'focus' | 'row';
 
 export interface ViewerEvents {
@@ -30,6 +32,8 @@ export interface ViewerEvents {
   onView(mode: ViewMode, slicesVisible: boolean): void;
   /** What the pointer is over and what is selected, for the tip line. */
   onContext(context: Context): void;
+  /** How many nerve canals are proposed and accepted, and whether they are still being traced. */
+  onNerve(status: { proposed: number; accepted: number; busy: boolean }): void;
   /** Which of the two sinuses were found, or null while that is not known. */
   onSinus(found: [boolean, boolean] | null): void;
   /** The limit the user set in the abutment angles window, to be remembered. */
@@ -259,10 +263,18 @@ export class Viewer {
     this.events.onMeasurements(this.listed());
     this.invalidate();
   });
+  /** The nerve canals of the lower jaw: proposed in the background, then the user's to accept or correct. */
+  readonly nerve = new Nerve(() => {
+    this.events.onNerve(this.nerve.status);
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  });
   private layer: Marks = {
     // While an implant waits for its tip, the next click anywhere is that tip, whatever lies under it.
-    hit: (view, x, y, reach) => (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
+    hit: (view, x, y, reach) => (this.tool === 'nerve' ? true : null) ?? (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
     pointerDown: (view, x, y, tool, reach) => {
+      // With the Nerve tool a click marks the canal, or picks up a point already on it; anywhere else it is an ordinary click.
+      if (this.tool === 'nerve') return this.nerve.pointerDown(view, x, y, reach);
       // A measurement waiting for its next point takes the click; otherwise implants come first.
       if (!this.marks.awaiting() || this.implants.placing()) {
         const taken = this.implants.pointerDown(view, x, y, this.tool === 'implant', reach);
@@ -282,11 +294,12 @@ export class Viewer {
       }
       return taken;
     },
-    pointerMove: (view, x, y) => (this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
-    pointerUp: (view) => (this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
+    pointerMove: (view, x, y) => (this.nerve.active() ? this.nerve.pointerMove(view, x, y) : this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
+    pointerUp: (view) => (this.nerve.active() ? this.nerve.pointerUp() : this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
     hover: (view, x, y, reach) => (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
       this.sinus.draw(ctx, view);
+      this.nerve.draw(ctx, view, this.tool === 'nerve', this.nerveGapShown());
       this.implants.draw(ctx, view);
       this.marks.draw(ctx, view);
     },
@@ -365,6 +378,7 @@ export class Viewer {
       },
       sections: () => this.sectionPane.marks(),
       sinusFloor: () => this.sinus.floor(),
+      nerves: () => this.nerve.lines(),
       implants: () => this.implantEnds(),
       implantPress: (id, part, col, row) => {
         if (id === null || part === null || this.implants.placing()) {
@@ -606,7 +620,9 @@ export class Viewer {
     this.sectionPane.setVolume(vol);
     this.vol3d = null;
     this.sinus.stop();
+    this.nerve.stop();
     this.events.onSinus(null);
+    this.events.onNerve(this.nerve.status);
     this.angles.hide();
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
@@ -886,10 +902,11 @@ export class Viewer {
   private listed(): MeasureSummary[] {
     const implants: MeasureSummary[] = this.implants.items.map((im) => {
       const sinus = this.sinusOf(im);
+      const nerve = Nerve.text(this.nerveGap(im));
       return {
         id: IMPLANT_IDS + im.id, kind: 'implant', label: Implants.nameOf(im), color: 'implant', selected: im.id === this.implants.selected,
-        text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : '') + (sinus ? `  ·  ${sinus.text}` : ''),
-        implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im), sinus },
+        text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : '') + (sinus ? `  ·  ${sinus.text}` : '') + (nerve ? `  ·  ${nerve.text}` : ''),
+        implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im), sinus, nerve },
       };
     });
     return [...this.marks.summary(), ...implants];
@@ -900,9 +917,40 @@ export class Viewer {
     return Sinus.text(this.sinus.forImplant(im.top, im.dir, im.length, (t) => crestAt(im, t)));
   }
 
-  /** Shows or hides the outlines of the sinuses. */
+  /** The bone between an implant and the nearest accepted nerve canal. */
+  private nerveGap(im: Implant): NerveGap | null {
+    return this.nerve.forImplant(im.top, im.dir, im.length, (t) => crestAt(im, t));
+  }
+
+  /** The same for the selected implant, for the line drawn from it to the canal. */
+  private nerveGapShown(): NerveGap | null {
+    const im = this.implants.items.find((m) => m.id === this.implants.selected);
+    return im ? this.nerveGap(im) : null;
+  }
+
+  /** Takes the proposed nerve canals as they stand; or forgets the user's points and starts again from the proposal. */
+  acceptNerves(): void {
+    this.nerve.accept();
+  }
+
+  clearNerves(): void {
+    this.nerve.clear();
+  }
+
+  /** Traces the nerve canals, once the jaws have been separated: a proposal for the user. */
+  private findNerves(): void {
+    const where = this.jawWhere();
+    const plane = this.pane3d.jaws.plane;
+    if (!this.vol || !this.vol3d || !where || !plane) return;
+    const jaws = this.pane3d.jaws;
+    this.nerve.start(this.vol, this.vol3d, where, plane, unitToValue(this.vol3d.levels.bone + 0.015), (i, j, k) => jaws.partAt(i, j, k) === 1);
+  }
+
+  /** Shows or hides the outlines of the sinuses and the nerve canals. */
   setSinusShown(on: boolean): void {
     this.sinus.shown = on;
+    this.nerve.shown = on;
+    this.events.onMeasurements(this.listed());
     this.invalidate();
   }
 
@@ -1739,7 +1787,12 @@ export class Viewer {
     await this.prepare3D().catch(() => {});
     await this.preparePano().catch(() => {});
     // With both in hand the jaws can be separated, in the background; the sinuses follow from that.
-    this.pane3d.jaws.onPlane = () => this.findSinuses();
+    this.pane3d.jaws.onPlane = () => {
+      // One after the other with a pause between, so that starting them never holds the page up for long.
+      const scan = this.vol;
+      window.setTimeout(() => scan === this.vol && this.findSinuses(), 150);
+      window.setTimeout(() => scan === this.vol && this.findNerves(), 900);
+    };
     this.pane3d.separate();
   }
 

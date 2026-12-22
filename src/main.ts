@@ -104,10 +104,24 @@ try {
       current = [center, width];
       markPresets();
     },
+    onNerve(status) {
+      const text = $('nerve-text');
+      text.textContent = status.busy
+        ? 'Looking for the nerve canals…'
+        : status.accepted && status.proposed
+          ? 'Solid is yours and is measured against implants. Dashed and dotted are still only proposed: click the canal there, or Accept the rest.'
+          : status.accepted
+            ? `${status.accepted === 2 ? 'Both canals' : 'One canal'} accepted. Click a canal to mark another point, or drag a point.`
+            : status.proposed
+              ? `${status.proposed === 2 ? 'Two canals' : 'One canal'} proposed: dashed where clear, dotted where unsure. Accept, or click the canal in a cross-section to correct it.`
+              : 'No canal found. Click the canal in two to four cross-sections along the jaw.';
+      ($('nerve-accept') as HTMLButtonElement).hidden = !status.proposed;
+      ($('nerve-clear') as HTMLButtonElement).hidden = !status.accepted;
+    },
     onSinus(found) {
       // The switch says what was found, so a scan with no sinus in it is not a silent blank.
       const note = document.querySelector<HTMLElement>('[data-switch="sinus"] .switch-note');
-      if (note) note.textContent = !found ? '' : found[0] && found[1] ? 'both found' : found[0] || found[1] ? 'one found' : 'none found in this scan';
+      if (note) note.textContent = !found ? '' : found[0] && found[1] ? 'both sinuses found' : found[0] || found[1] ? 'one sinus found' : 'no sinus in this scan';
     },
     onAngleLimit(degrees) {
       remember('ctv.angleLimit', String(degrees));
@@ -118,6 +132,7 @@ try {
       // A tool chosen by its key may sit in the closed group: light the button that opens it.
       const hidden = !!moreGroup.querySelector(`[data-tool="${tool}"]`) && moreGroup.hidden === true;
       moreButton.classList.toggle('holds-tool', hidden);
+      $('nerve-bar').hidden = tool !== 'nerve';
       showTip();
     },
     onLayout(layout) {
@@ -149,6 +164,7 @@ try {
 // ---- the tip line -----------------------------------------------------------------------
 
 const TOOL_TIPS: Record<Tool, string> = {
+  nerve: 'Click the nerve canal in a cross-section to mark it there (two to four places along the jaw)  ·  drag a point to move it  ·  click elsewhere to move the views',
   crosshair: 'Click to move all views  ·  wheel scrolls slices  ·  right-drag changes brightness  ·  double-click enlarges a view',
   ruler: 'Click one point, then the other  ·  or drag between them  ·  the magnifier shows the exact spot',
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
@@ -508,6 +524,13 @@ function implantRow(m: MeasureSummary): HTMLElement {
     sinus.className = im.sinus.near ? 'mark-where mark-sinus near' : 'mark-where mark-sinus';
     sinus.textContent = im.sinus.text;
     go.append(sinus);
+  }
+  if (im.nerve) {
+    // The same for the nerve canal, once the user has accepted one.
+    const nerve = document.createElement('span');
+    nerve.className = im.nerve.near ? 'mark-where mark-nerve near' : 'mark-where mark-nerve';
+    nerve.textContent = im.nerve.text;
+    go.append(nerve);
   }
   go.addEventListener('click', () => viewer?.showMeasurement(m.id));
   const menu = rowButton('▾', 'mark-menu', 'Size, abutment and views for this implant', (b) => {
@@ -922,3 +945,6 @@ window.addEventListener('drop', (e) => {
     return progressShown;
   },
 };
+
+$('nerve-accept').addEventListener('click', () => viewer?.acceptNerves());
+$('nerve-clear').addEventListener('click', () => viewer?.clearNerves());

@@ -1767,3 +1767,37 @@ kbd {
   color: var(--muted);
   font-size: 11px;
 }
+
+/* With the Nerve tool in hand: what was found, and the two things to do about it. */
+.nerve-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(20, 23, 28, 0.94);
+}
+
+.nerve-bar[hidden] {
+  display: none;
+}
+
+.nerve-bar .btn {
+  padding: 4px 12px;
+}
+
+.mark-nerve {
+  color: #ffaa3c;
+}
+
+.mark-nerve.near {
+  color: #ff8787;
+  font-weight: 600;
+}

@@ -2,6 +2,7 @@
 // links it to the three slice views (click a tooth to bring every view to it).
 
 import { SINUS_COLOR } from './sinus';
+import { NERVE_COLOR } from './nerve';
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
 import { ABUTMENT_COLOR, IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
@@ -9,6 +10,8 @@ import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
 export interface PanoHost {
+  /** The nerve canals as lines of places in the scan (voxels), and for each place 2 where the line is the user's, 1 where it is proposed over a clear tube, 0 where it is only joined up. */
+  nerves(): { points: Float32Array; kind: Uint8Array }[];
   /** The floor of each sinus as places of the scan (voxels); empty when there is none to draw. */
   sinusFloor(): Vec3[][];
   /** The tool selected on the rail, by name. */
@@ -366,6 +369,8 @@ export class PanoPane {
   }
 
   /** Marks where the slice views' crosshair falls on the panoramic. */
+  /** Each nerve canal as it falls on the image, kept until the image or the canal changes. */
+  private nerveOf = new WeakMap<Float32Array, { image: unknown; at: Float32Array }>();
   /** The sinus floors as lines on the image, kept until the image or the sinuses change. */
   private floorOf: { image: unknown; from: unknown; lines: [number, number][][] } = { image: null, from: null, lines: [] };
 
@@ -447,6 +452,48 @@ export class PanoPane {
       ctx.strokeStyle = SINUS_COLOR;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    }
+    // The nerve canals, dashed while they are only proposed.
+    for (const nerve of this.host.nerves()) {
+      let placed = this.nerveOf.get(nerve.points);
+      if (!placed || placed.image !== im) {
+        const at = new Float32Array((nerve.points.length / 3) * 2);
+        for (let q = 0; q < nerve.points.length / 3; q++) {
+          const p = im.fromVoxel([nerve.points[3 * q], nerve.points[3 * q + 1], nerve.points[3 * q + 2]]);
+          at[2 * q] = p.col * im.mmPerCol;
+          at[2 * q + 1] = p.row * im.mmPerRow;
+        }
+        placed = { image: im, at };
+        this.nerveOf.set(nerve.points, placed);
+      }
+      // Solid where it is the user's, dashed where proposed over a clear tube, faint and dotted elsewhere.
+      for (const which of [2, 1, 0]) {
+        ctx.beginPath();
+        let pen = false;
+        for (let q = 0; q < nerve.kind.length; q += 2) {
+          const [sx, sy] = this.toScreen(placed.at[2 * q], placed.at[2 * q + 1]);
+          if (nerve.kind[q] === which) {
+            if (pen) ctx.lineTo(sx, sy);
+            else ctx.moveTo(sx, sy);
+            pen = true;
+          } else {
+            // The line stops at this point, which belongs to another kind.
+            if (pen) ctx.lineTo(sx, sy);
+            pen = false;
+          }
+        }
+        ctx.lineJoin = 'round';
+        ctx.setLineDash(which === 2 ? [] : which === 1 ? [5, 4] : [1.5, 5]);
+        ctx.globalAlpha = which === 0 ? 0.6 : 1;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = NERVE_COLOR;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     }
     const sections = this.host.sections();
     if (sections) {

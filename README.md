@@ -64,6 +64,19 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   sinus”). “Sinuses” in the View menu shows or hides the outlines, and says whether both, one
   or none were found. What is found is the air of the sinus and whatever lines its floor, down
   to the bone.
+- The nerve canals of the lower jaw (Nerve, under More tools). A few seconds after a scan opens
+  the viewer proposes each canal: it straightens that side of the jaw along the jaw curve at the
+  scan's full detail and finds the best dark tube through it. The proposal is drawn dashed where
+  a clear tube was found and faint and dotted where the tracer only joined those stretches up,
+  as rings on the slices and cross-sections and as a line on the panoramic. It counts for nothing
+  until it is the user's: Accept takes the whole line, and a click on the canal in any slice or
+  cross-section pins the line there (it is traced again through every clicked point, and a point
+  can be dragged). What is the user's is drawn solid: all of it after Accept, otherwise 5 mm
+  either side of each clicked point and everything between two points. Only that is measured:
+  an implant near it says “nerve 2.4 mm” in the list (red under 2 mm, or how far it is into the
+  canal), and the selected implant shows a line to the canal where a view holds both ends. The
+  canal is taken as a tube 3 mm across round the traced line. “Nerves & sinuses” in the View menu
+  shows or hides both.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a
@@ -144,6 +157,7 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
+| `src/viewer/nerve.ts`, `nerve.worker.ts` | Proposing the nerve canals, the user's corrections, and measuring implants against them |
 | `src/viewer/sinus.ts`, `sinus.worker.ts` | Finding the maxillary sinuses, outlining them and measuring implants against them |
 | `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
 | `src/dicom/jpegLossless.ts` | Decoder for JPEG Lossless scans |
@@ -189,6 +203,14 @@ npm run dev
   one the scan stops below. The finder was checked by eye on 28 public scans: it found 47 of the
   48 sinuses in view. It needs the jaw separation, which now runs in the background as soon as a
   scan is in.
+- The nerve canal proposal is a guess to be checked, not a finding. On 28 public scans it was
+  offered on 47 of 56 sides; on a sample looked at by eye most follow the canal's course, and
+  some take a wrong turn for a stretch (into a tooth socket, for instance), which is why nothing
+  is measured against it until the user has made it theirs. There are no reference tracings for
+  those scans, so its accuracy in millimetres is not known. The canal's own width is not
+  measured: distances assume a 3 mm tube. It follows the panoramic's jaw curve from 16 to 78 mm
+  round from the front, so it does not reach far up the ramus, and it fails where that curve
+  leaves the jaw. Not shown on the 3D model yet.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
   they run along it. On the 3D model an implant is dragged
@@ -221,8 +243,8 @@ The owner's list of future features, in the order they were asked for:
 9. Segmenting out the teeth, then working out the ideal positions for implants in the bone that
    remains once a stated amount of alveoplasty has been taken off for the patient's vertical
    dimension of occlusion (VDO)
-10. Automatic detection of the nerve canals and the sinuses: the sinuses are built (see above);
-    the nerve canals are next, as a proposal the user confirms or corrects
+10. Automatic detection of the nerve canals and the sinuses: both built (see above); the nerve canals as a
+    proposal the user confirms or corrects
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
