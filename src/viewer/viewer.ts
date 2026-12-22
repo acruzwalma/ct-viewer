@@ -714,6 +714,9 @@ export class Viewer {
       this.marks.cancel();
       this.implants.cancel();
     }
+    // Adjusting the separation of the jaws is done with Browse in hand: picking any other tool
+    // leaves it (paint not yet applied is dropped, as when it is left by its own button).
+    if (tool !== 'crosshair' && this.pane3d?.fixing) this.pane3d.setFixing(false);
     this.tool = tool;
     this.nerve.edit(tool === 'nerve');
     this.grid.dataset.tool = tool;
