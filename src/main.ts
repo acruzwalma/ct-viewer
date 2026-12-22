@@ -24,9 +24,11 @@ const details = $('details');
 const seriesSelect = $<HTMLSelectElement>('series');
 const presetChips = $('presets');
 const wl = $('wl');
-const progress = $('progress');
-const progressFill = $('progress-fill');
-const progressText = $('progress-text');
+const emptyOpen = $('empty-open');
+const emptyLoad = $('empty-load');
+const ringFill = $('ring-fill');
+const ringPercent = $('ring-percent');
+const ringText = $('ring-text');
 const notices = $('notices');
 const dropzone = $('dropzone');
 const pickFolder = $<HTMLInputElement>('pick-folder');
@@ -220,11 +222,26 @@ function notify(text: string, kind: 'error' | 'warning' = 'warning'): void {
   notices.appendChild(box);
 }
 
+/** The length of the loading ring's line: the circumference of a circle of radius 52. */
+const RING = 2 * Math.PI * 52;
+let progressShown = false;
+
+/**
+ * While a scan is being read, the home screen shows a ring that closes as the work is done, with
+ * the percentage in its middle. With null, the ring goes: the scan is shown if there is one, the
+ * home screen's own buttons if not.
+ */
 function setProgress(text: string | null, fraction = 0): void {
-  progress.hidden = progressText.hidden = text === null;
+  progressShown = text !== null;
+  emptyLoad.hidden = !progressShown;
+  emptyOpen.hidden = progressShown;
+  empty.hidden = !progressShown && volume !== null;
   if (text === null) return;
-  progressText.textContent = text;
-  progressFill.style.width = `${Math.round(fraction * 100)}%`;
+  const done = Math.min(1, Math.max(0, fraction));
+  ringText.textContent = text;
+  ringPercent.textContent = `${Math.round(done * 100)}%`;
+  ringFill.style.strokeDasharray = String(RING);
+  ringFill.style.strokeDashoffset = String(RING * (1 - done));
 }
 
 /** The view switch is unavailable until the whole scan is in. */
@@ -306,9 +323,6 @@ async function show(series: Series, token: number): Promise<void> {
   presets = buildPresets(fileWindow);
   fillPresets();
 
-  empty.hidden = true;
-  controls.hidden = rail.hidden = $('views').hidden = false;
-  document.querySelector<HTMLElement>('[data-act="close"]')!.hidden = false;
   viewer.setVolume(loaded.volume, [presets[0].center, presets[0].width]);
   showTip();
   updateInfo();
@@ -318,7 +332,10 @@ async function show(series: Series, token: number): Promise<void> {
   await loaded.done;
   if (token !== loadToken) return;
   timings.loadMs = Math.round(performance.now() - t0);
+  // Every slice is in: the loading ring gives way to the scan.
   setProgress(null);
+  controls.hidden = rail.hidden = $('views').hidden = false;
+  document.querySelector<HTMLElement>('[data-act="close"]')!.hidden = false;
   setLoading(false);
   // Get the panoramic and 3D view ready now, quietly, so switching to them is immediate.
   void viewer.prepareViews();
@@ -888,6 +905,6 @@ window.addEventListener('drop', (e) => {
     return volume;
   },
   get loading() {
-    return !progress.hidden;
+    return progressShown;
   },
 };

@@ -155,25 +155,33 @@
 
           <div id="empty" class="empty">
             <div class="empty-card">
-              <svg class="empty-icon" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
-              <h1>Open a CT scan</h1>
-              <p>Drop the scan’s folder here, or open it.</p>
-              <div class="empty-actions">
-                <button id="empty-folder" class="btn primary">Open a folder</button>
-                <button id="empty-reopen" class="btn" hidden>Reopen last scan</button>
+              <div class="brand">Cruz CT viewer</div>
+              <div id="empty-open">
+                <svg class="empty-icon" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
+                <h1>Open a CT scan</h1>
+                <p>Drop the scan’s folder here, or open it.</p>
+                <div class="empty-actions">
+                  <button id="empty-folder" class="btn primary">Open a folder</button>
+                  <button id="empty-reopen" class="btn" hidden>Reopen last scan</button>
+                </div>
+                <p class="empty-hint">Pick the folder itself; the viewer finds the scan inside, however deep.</p>
+                <button id="empty-files" class="empty-link">or open a zip or individual files</button>
               </div>
-              <p class="empty-hint">Pick the folder itself; the viewer finds the scan inside, however deep.</p>
-              <button id="empty-files" class="empty-link">or open a zip or individual files</button>
+              <div id="empty-load" class="empty-load" role="status" hidden>
+                <div class="ring">
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <circle class="ring-track" cx="60" cy="60" r="52" />
+                    <circle id="ring-fill" class="ring-fill" cx="60" cy="60" r="52" />
+                  </svg>
+                  <div id="ring-percent" class="ring-percent">0%</div>
+                </div>
+                <p id="ring-text">Reading files…</p>
+              </div>
               <p class="fine">Scans are read on this device and never uploaded. Not for diagnostic use.</p>
             </div>
           </div>
 
-          <div id="progress" class="progress" hidden>
-            <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
-          </div>
-
           <div class="bottom-stack">
-            <div id="progress-text" class="progress-text" hidden></div>
             <div id="notices" class="notices"></div>
           </div>
           <div id="tip" class="tip" role="status" hidden></div>

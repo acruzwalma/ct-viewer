@@ -5,7 +5,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 
 ## What it does
 
-- Opens a folder of DICOM slices, loose files, or a zip (drag and drop or the Open menu).
+- Opens a folder of DICOM slices, loose files, or a zip (drag and drop or the Open menu). While
+  a scan is read, the home screen shows a ring that closes as the work is done, with the
+  percentage in its middle; the scan appears when all of it is in.
   On Chrome and Edge it can reopen the last scan; only a pointer to the folder is kept, on the device.
 - Shows linked axial, coronal and sagittal views, one large and two small by default, framed
   on the anatomy rather than the surrounding air.
@@ -41,8 +43,13 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   whole model works on one jaw. “Look down the path of draw” in an implant's menu turns the model
   to look straight down its path with only its own jaw showing; choosing the other jaw from there
   turns the view round to look along the same path at the opposing teeth. The two jaws are separated in the
-  background shortly after the 3D view first opens, in about half a second: marks for each jaw are grown through the bone, thickest
-  bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
+  background shortly after the 3D view first opens, in about half a second to a second: marks for each jaw are grown through the bone, thickest
+  bone first, so they meet at the jaw joints and at the contacts between teeth. Each ramus is
+  found for what it is (bone to the side of the head, behind the teeth, standing unbroken through
+  the occlusal plane), followed through the bone up to its joint, and given to the lower jaw
+  first; and bone above the occlusal plane well away from the jaws is skull from the start, so
+  the lower jaw cannot pass the joint. That holds where a scan stops short of the joints, or a
+  metal crown sits beside the ramus. Where a piece ends
   up with the wrong jaw, “Adjust segmentation” lets it be painted over (right-drag) and moved to
   the other jaw, or removed from both (for streaks from metal). The brush takes the voxels of
   the jaw on show that lie under its circle, from the surface to a depth equal to the circle's
@@ -162,8 +169,11 @@ npm run dev
   0.5 mm), and it follows bone and tooth as the Bone level sees them. Where upper and lower
   teeth bite tightly together the surface between them is stepped, and part of a crown can end
   up with the wrong jaw; metal fillings and crowns add streaks there. Third molars beyond the
-  tooth-bearing part of the jaw curve, and joints with no visible gap, are the other places to
-  check. “Adjust segmentation” is for those. It needs the jaw curve the panoramic finds, so a scan with no jaws in
+  tooth-bearing part of the jaw curve are the other place to check; and where a scan is cut off
+  at the top of a joint, a few millimetres of skull can stay on the head of the condyle.
+  “Adjust segmentation” is for those. The separation was checked by eye, slice and model, on 28
+  public scans from three makes of machine (25 of them never used while it was being written);
+  none had a jaw with no teeth at all. It needs the jaw curve the panoramic finds, so a scan with no jaws in
   it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
@@ -197,6 +207,7 @@ The owner's list of future features, in the order they were asked for:
 9. Segmenting out the teeth, then working out the ideal positions for implants in the bone that
    remains once a stated amount of alveoplasty has been taken off for the patient's vertical
    dimension of occlusion (VDO)
+10. Automatic detection of the nerve canals and the sinuses
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.

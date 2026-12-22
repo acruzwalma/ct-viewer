@@ -50,6 +50,8 @@ export const ABUTMENT_COLOR = '#8cdcff';
 /** Height of the abutment itself, and how far beyond it the path is drawn (mm). */
 export const ABUTMENT_MM = 3;
 const PATH_MM = 18;
+/** Nothing of an abutment or its path lies further than this (mm) from the top of its implant. */
+const ABUTMENT_REACH_MM = PATH_MM + 14;
 /** The abutment's seat: a short straight collar on the implant's top before the bend (mm). */
 export const COLLAR_MM = 0.8;
 /** How far along the path its turn handle sits (mm from the implant's top): near enough to stay in view. */
@@ -883,6 +885,12 @@ export class Implants {
   private drawAbutment(ctx: CanvasRenderingContext2D, view: PaneView, pl: Plane, im: Implant, chosen: boolean): void {
     const now = this.abutment(im);
     if (!now) return;
+    // Wholly to one side of this view's plane, it is not cut by it.
+    const nl = Math.hypot(pl.n[0], pl.n[1], pl.n[2]) || 1;
+    const dSeat = dot(add(im.top, pl.o, -1), pl.n) / nl;
+    const dEnd = dSeat + ((ABUTMENT_MM + PATH_MM) * dot(now.dir, pl.n)) / nl;
+    const reach = im.diameter / 2 + 1.5;
+    if ((dSeat > reach && dEnd > reach) || (dSeat < -reach && dEnd < -reach)) return;
     const shape = abutmentRings(im, now);
     const trace = (poly: [number, number][]) => {
       ctx.beginPath();
@@ -949,10 +957,19 @@ export class Implants {
     this.labels.delete(view.frame.key);
     const pl = this.plane(view);
     if (!pl || this.items.length === 0) return;
+    // How far each implant's two ends stand from this view's plane decides, cheaply, whether the
+    // view can cut it at all: with many implants, most views cut only one or two of them.
+    const nl = Math.hypot(pl.n[0], pl.n[1], pl.n[2]) || 1;
     for (const im of this.items) {
-      const body = this.outline(view, pl, im, 0);
-      const zone = this.outline(view, pl, im, SAFETY_MM);
+      const dTop = dot(add(im.top, pl.o, -1), pl.n) / nl;
+      const dTip = dTop + (im.length * dot(im.dir, pl.n)) / nl;
+      const reach = im.diameter / 2 + SAFETY_MM + 1;
+      const clear = (dTop > reach && dTip > reach) || (dTop < -reach && dTip < -reach);
       const chosen = im.id === this.selected;
+      // The abutment and its path reach no further than this from the implant's top.
+      if (clear && Math.abs(dTop) > ABUTMENT_REACH_MM) continue;
+      const body = clear ? [] : this.outline(view, pl, im, 0);
+      const zone = clear ? [] : this.outline(view, pl, im, SAFETY_MM);
       const trace = (poly: [number, number][]) => {
         ctx.beginPath();
         poly.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));

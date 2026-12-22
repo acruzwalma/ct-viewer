@@ -1109,6 +1109,63 @@ kbd {
   text-align: center;
 }
 
+.brand {
+  margin-bottom: 22px;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+/* While a scan is read: a ring that closes as the work is done, with the percentage inside it. */
+.empty-load {
+  padding: 20px 0 22px;
+}
+
+.ring {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  margin: 0 auto 16px;
+}
+
+.ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ring-track,
+.ring-fill {
+  fill: none;
+  stroke-width: 7;
+}
+
+.ring-track {
+  stroke: rgba(255, 255, 255, 0.09);
+}
+
+.ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: 327;
+  stroke-dashoffset: 327;
+  transition: stroke-dashoffset 90ms linear;
+}
+
+.ring-percent {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-load p {
+  font-variant-numeric: tabular-nums;
+}
+
 .empty-icon {
   width: 40px;
   height: 40px;
@@ -1169,26 +1226,6 @@ kbd {
   color: var(--muted);
 }
 
-.progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  pointer-events: none;
-}
-
-.progress-track {
-  height: 3px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.progress-fill {
-  height: 100%;
-  width: 0;
-  background: var(--accent);
-  transition: width 80ms linear;
-}
-
 .bottom-stack {
   position: absolute;
   left: 50%;
@@ -1200,15 +1237,6 @@ kbd {
   gap: 8px;
   width: min(560px, calc(100% - 32px));
   pointer-events: none;
-}
-
-.progress-text {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(20, 23, 28, 0.9);
-  border: 1px solid var(--line);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .notices {
