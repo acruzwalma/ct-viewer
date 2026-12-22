@@ -501,6 +501,7 @@ export class Viewer {
       },
       implantDrop: () => this.implants.pointerUp(),
       hasJaws: () => this.pano !== null,
+      pathOf: (im) => this.implants.abutment(im)?.dir ?? [-im.dir[0], -im.dir[1], -im.dir[2]],
       jawByHeight: (mm) => {
         const { w, flipW } = this.panes[0].plane!;
         const bite = this.pano ? this.pano.biteSlice + 0.5 : this.vol!.dims[w] / 2;
@@ -1104,8 +1105,7 @@ export class Viewer {
     if (!im) return;
     this.closeSizeMenu();
     await this.show3D(true, () => {});
-    const path = this.implants.abutment(im)?.dir ?? ([-im.dir[0], -im.dir[1], -im.dir[2]] as Vec3);
-    this.pane3d.lookAlong(im, path);
+    this.pane3d.lookAlong(im);
   }
 
   /** Where the jaws are in the reduced copy of the scan the 3D model is drawn from. */
