@@ -241,6 +241,28 @@ export class Pane3D {
     return look.mode === 1 && best >= look.lo * 255 ? bestAt : null;
   }
 
+  /**
+   * True when there is bone between a place in the scan and the viewer. It walks from the place
+   * towards the eye through the reduced copy of the scan the model is drawn from, which is a
+   * few thousand look-ups for a whole implant.
+   */
+  private behindBone(from: Vec3, eye: Vec3): boolean {
+    const v = this.volume!;
+    const level = (v.levels.bone + 0.015) * 255;
+    const dir = unit(add(eye, from, -1));
+    const step = Math.min(...v.voxelMm);
+    const [ni, nj, nk] = v.dims;
+    for (let t = step; t < 80; t += step) {
+      const i = Math.floor((from[0] + dir[0] * t) / v.voxelMm[0]);
+      const j = Math.floor((from[1] + dir[1] * t) / v.voxelMm[1]);
+      const k = Math.floor((from[2] + dir[2] * t) / v.voxelMm[2]);
+      // Past the edge of the scan there is nothing more in the way.
+      if (i < 0 || j < 0 || k < 0 || i >= ni || j >= nj || k >= nk) return false;
+      if (v.data[i + ni * (j + nj * k)] >= level) return true;
+    }
+    return false;
+  }
+
   // ---- input ----------------------------------------------------------------------------
 
   private changed(): void {
@@ -462,7 +484,7 @@ export class Pane3D {
     }
     // Implants are drawn over the model, so they show even where bone is in front of them.
     for (const im of this.host.implants()) {
-      const body = drawImplant3D(ctx, project, c.eye, im.implant, im.abutment, im.chosen);
+      const body = drawImplant3D(ctx, project, c.eye, im.implant, im.abutment, im.chosen, (p) => this.behindBone(p, c.eye));
       if (!body) continue;
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';

@@ -119,8 +119,12 @@ npm run dev
   3.5 mm from the bite. It ran within 1 to 2 mm of the middle of the molar crowns on the test
   scans; it has not been checked against the cingulum of front teeth or in a jaw with no teeth.
   "Upright" is the scan's own vertical, so a tilted head tilts it. Abutments are one generic 3 mm shape.
-- Implants are a generic tapered shape, not any manufacturer's. They can be placed on the 3D
-  model but not dragged there, and are drawn over the bone even where bone would hide them. A
+- Implants are one generic shape in the style of current tapered designs (a tapered core, a
+  deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
+  they run along it. They can be placed on the 3D model but not dragged there. On the model the
+  parts with bone between them and the viewer are drawn faintly and the parts out in soft tissue
+  or air solid; that test uses the reduced copy of the scan the model is drawn from, so it is a
+  guide to what is covered, not a measurement of bone thickness. A
   point placed on the panoramic lands in the middle of the jaw, one placed on the model on the
   bone surface: both are starting points to refine on the slices.
 - In a view along an implant that has been turned, the picture may re-level a little when a tilt

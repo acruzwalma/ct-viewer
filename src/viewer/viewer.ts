@@ -7,7 +7,7 @@ import {
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
-import { ABUTMENT_ANGLES, abutmentRings, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, tipOf, type Implant } from './implants';
+import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
@@ -975,13 +975,14 @@ export class Viewer {
   }
 
   /** Each implant's two ends as voxels, for the panoramic. */
-  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[] {
+  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[] {
     if (!this.vol) return [];
     return this.implants.items.map((im) => {
       const now = this.implants.abutment(im);
       const shape = now ? abutmentRings(im, now, 4) : null;
       return {
         id: im.id, top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
+        profile: stationsOf(im).map((t): [number, number] => [t / im.length, crestAt(im, t)]),
         chosen: im.id === this.implants.selected, placing: this.implants.placing() && im.id === this.implants.selected,
         abutment: shape ? { neck: this.voxelOf(shape.neck), end: this.voxelOf(shape.end) } : null,
       };

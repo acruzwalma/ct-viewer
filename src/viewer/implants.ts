@@ -63,8 +63,8 @@ export const SAFETY_MM = 1.5;
 
 const SAFETY_COLOR = '#ffd43b';
 const DEFAULT: [number, number] = [4.0, 10];
-/** The tip narrows to this share of the diameter. */
-export const TIP = 0.72;
+/** Where the taper meets the rounded tip, the implant is this share of its diameter. */
+export const TIP = 0.68;
 const AROUND = 28;
 /** A second click this close to the first (mm) asks for a standard implant, not a direction. */
 const SAME_SPOT_MM = 2;
@@ -146,27 +146,73 @@ export function tipOf(im: Implant): Vec3 {
   return add(im.top, im.dir, im.length);
 }
 
+// ---- the implant's shape ------------------------------------------------------------------
+// One description, used by every view: a current tapered design. Under a bevelled top is a
+// short straight collar; the body then narrows to a rounded tip. A spiral thread stands on a
+// core that narrows faster than the crests do, so the thread deepens towards the tip.
+
+const BEVEL_MM = 0.45;
+const DOME_MM = 0.5;
+/** The very end, as a share of the diameter. */
+const END = 0.42;
+
+/** Length of the smooth collar under the top (mm). */
+export function collarOf(im: Implant): number {
+  return Math.min(1.8, im.length * 0.16);
+}
+
+/** Distance from one turn of the thread to the next (mm). */
+export function pitchOf(im: Implant): number {
+  return Math.max(1.25, im.length / 16);
+}
+
+/** Where the straight part ends and the taper begins, and where the taper ends in the rounded tip (mm from the top). */
+function taperOf(im: Implant): [number, number] {
+  return [Math.max(collarOf(im), im.length * 0.35), im.length - DOME_MM];
+}
+
+/** The radius over the crests of the thread at a distance from the top: the implant's outer size there. */
+export function crestAt(im: Implant, t: number): number {
+  const r = im.diameter / 2;
+  const [from, to] = taperOf(im);
+  if (t < BEVEL_MM) return r * (0.86 + (0.14 * Math.max(0, t)) / BEVEL_MM);
+  if (t <= from) return r;
+  if (t <= to) return r * (1 - ((1 - TIP) * (t - from)) / (to - from));
+  return r * (TIP - (TIP - END) * Math.min(1, (t - to) / DOME_MM));
+}
+
+/** The radius of the core the thread stands on. */
+export function coreAt(im: Implant, t: number): number {
+  const collar = collarOf(im);
+  const core = (im.diameter / 2) * (0.9 - 0.42 * Math.max(0, (t - collar) / (im.length - collar)));
+  return Math.min(core, crestAt(im, t) * 0.9);
+}
+
+/** The radius at a distance from the top and an angle round the implant: on a crest, down a flank or in the valley. */
+export function radiusAt(im: Implant, t: number, angle: number): number {
+  const collar = collarOf(im);
+  if (t < collar || t > im.length - DOME_MM) return crestAt(im, t);
+  const turn = (t - collar) / pitchOf(im) - angle / (2 * Math.PI);
+  const w = turn - Math.floor(turn);
+  // A crest a quarter of a turn wide, with sloping flanks down into the valley.
+  const up = w < 0.14 || w > 0.86 ? 1 : w < 0.36 ? 1 - (w - 0.14) / 0.22 : w > 0.64 ? (w - 0.64) / 0.22 : 0;
+  return coreAt(im, t) + (crestAt(im, t) - coreAt(im, t)) * up;
+}
+
+/** The distances from the top at which the outer shape changes slope, top to tip. */
+export function stationsOf(im: Implant): number[] {
+  const [from, to] = taperOf(im);
+  return [0, BEVEL_MM, from, to, im.length];
+}
+
 /**
- * The implant as three rings of points: at the top, where it starts to narrow, and at the tip.
- * `grow` enlarges it all round, for the clearance line. The shape bulges nowhere, so the rings
- * are enough to find where any plane cuts it or how it looks from any side.
+ * The implant's outer shape as rings of points, top to tip. `grow` enlarges it all round, for
+ * the clearance line. The shape bulges nowhere, so the rings are enough to find where any plane
+ * cuts it or how it looks from any side.
  */
 export function ringsOf(im: Implant, grow = 0, around = AROUND): Vec3[][] {
-  const r = im.diameter / 2;
-  const narrow = Math.min(3.5, im.length * 0.4);
-  const ref: Vec3 = Math.abs(im.dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-  const e1 = unit(cross(im.dir, ref));
-  const e2 = cross(im.dir, e1);
-  const levels: [number, number][] = [[-grow, r + grow], [im.length - narrow, r + grow], [im.length + grow, r * TIP + grow]];
-  return levels.map(([t, radius]) => {
-    const centre = add(im.top, im.dir, t);
-    const points: Vec3[] = [];
-    for (let k = 0; k < around; k++) {
-      const a = (k / around) * 2 * Math.PI;
-      points.push(add(add(centre, e1, radius * Math.cos(a)), e2, radius * Math.sin(a)));
-    }
-    return points;
-  });
+  const stations = stationsOf(im);
+  return stations.map((t, i) => ring(im.top, im.dir, i === 0 ? -grow : i === stations.length - 1 ? t + grow : t, crestAt(im, t) + grow, around));
 }
 
 /** The smallest outline that holds a set of points of the plane, in order round its edge. */
@@ -451,6 +497,46 @@ export class Implants {
   /** The outline, in view pixels, of where the view's plane cuts through an implant; empty when it misses. */
   private outline(view: PaneView, pl: Plane, im: Implant, grow: number): [number, number][] {
     return this.cut(view, pl, ringsOf(im, grow));
+  }
+
+  /**
+   * Where a view's plane cuts through the implant with its thread, for a plane that runs more
+   * along the implant than across it: the two edges of the cut, each a row of crests and valleys.
+   * Empty when the plane runs across the implant, where the cut is simply round.
+   */
+  private threaded(view: PaneView, pl: Plane, im: Implant): [number, number][] {
+    if (Math.abs(dot(im.dir, pl.n)) > 0.5) return [];
+    const [e1, e2] = across(im.dir);
+    const a = dot(pl.n, e1);
+    const b = dot(pl.n, e2);
+    const span = Math.hypot(a, b);
+    const facing = Math.atan2(b, a);
+    const steps = Math.min(260, Math.ceil((im.length / pitchOf(im)) * 12));
+    const sides: [number, number][][] = [[], []];
+    for (let i = 0; i <= steps; i++) {
+      const t = (im.length * i) / steps;
+      const centre = add(im.top, im.dir, t);
+      const off = dot(add(centre, pl.o, -1), pl.n);
+      const pair: ([number, number] | null)[] = [1, -1].map((sign) => {
+        // A point of the ring at this height lies on the plane where cos(angle - facing) = -off / (radius * span).
+        // The radius depends on the angle through the thread, so it is settled in a few rounds.
+        let radius = crestAt(im, t);
+        let angle = 0;
+        for (let k = 0; k < 3; k++) {
+          const c = -off / (radius * span);
+          if (Math.abs(c) > 1) return null;
+          angle = facing + sign * Math.acos(c);
+          radius = radiusAt(im, t, angle);
+        }
+        const rel = add(add(add(centre, e1, radius * Math.cos(angle)), e2, radius * Math.sin(angle)), pl.o, -1);
+        return view.toScreen(dot(rel, pl.eu), dot(rel, pl.ev));
+      });
+      if (pair[0] && pair[1]) {
+        sides[0].push(pair[0]);
+        sides[1].push(pair[1]);
+      }
+    }
+    return sides[0].length < 2 ? [] : [...sides[0], ...sides[1].reverse()];
   }
 
   /** Where a view's plane cuts through a shape given as rings of points, joined ring to ring. */
@@ -769,7 +855,10 @@ export class Implants {
         ctx.globalAlpha = 1;
       }
       if (body.length) {
-        trace(body);
+        // Drawn with its thread where the slice runs along it; the plain outline is kept for picking it up.
+        const cut = this.threaded(view, pl, im);
+        trace(cut.length ? cut : body);
+        ctx.lineJoin = 'round';
         ctx.fillStyle = 'rgba(255,140,198,0.26)';
         ctx.fill();
         ctx.strokeStyle = IMPLANT_COLOR;

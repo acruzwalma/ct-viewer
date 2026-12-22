@@ -3,7 +3,7 @@
 // the scan itself is never rendered again for it.
 
 import type { Vec3 } from '../volume';
-import { across, COLLAR_MM, abutmentRings, hull, ring, TIP, type AbutmentNow, type Implant } from './implants';
+import { across, COLLAR_MM, abutmentRings, collarOf, coreAt, crestAt, hull, pitchOf, radiusAt, ring, type AbutmentNow, type Implant } from './implants';
 
 type Flat = [number, number];
 type Project = (p: Vec3) => Flat | null;
@@ -15,7 +15,7 @@ const AROUND = 18;
  * streak, the metal's own tone, a fainter second reflection, and dark again.
  */
 type Finish = [number, string][];
-const TITANIUM: Finish = [[0, '#4b4e54'], [0.16, '#a9aeb6'], [0.27, '#fbfcfd'], [0.4, '#b3b8c0'], [0.6, '#7b8089'], [0.8, '#c3c8cf'], [0.92, '#8b9099'], [1, '#3f4247']];
+const PINK_METAL: Finish = [[0, '#6b2550'], [0.16, '#e68fbe'], [0.27, '#fff4f9'], [0.4, '#f6a3cf'], [0.6, '#c2629a'], [0.8, '#f9badb'], [0.92, '#cf70a6'], [1, '#581d42']];
 const POLISHED: Finish = [[0, '#3c6178'], [0.16, '#9cc7dc'], [0.27, '#ffffff'], [0.42, '#b4dcef'], [0.62, '#6f9fb8'], [0.82, '#cfeaf7'], [1, '#2e556b']];
 
 function finish(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, stops: Finish): CanvasGradient {
@@ -88,43 +88,29 @@ function frontArc(ctx: CanvasRenderingContext2D, points: Vec3[], centre: Vec3, e
   ctx.stroke();
 }
 
-/** How far through one turn of thread a point is: 0 on the crest, 0.5 in the valley. */
-const wave = (x: number) => x - Math.floor(x);
+/** How see-through the parts of an implant behind bone are drawn. */
+const BEHIND = 0.4;
 
 /**
  * Draws one implant, with its abutment and path of draw if it has them, and returns the
  * implant's outline on screen (for placing its label), or null when it cannot be seen.
  *
- * The implant is drawn in the style of current tapered designs: a core that narrows all the
- * way down, a thread that stands prouder of it towards the tip, a short collar with fine
- * grooves under a bevelled top, and cutting flutes at the tip. Its outer size, the crests of
- * the thread, is exactly the outline the slice views show.
+ * It is drawn as the tapered, threaded shape the slices show, with a metallic finish in the
+ * implants' own pink. `hidden` says whether a place in the scan has bone between it and the
+ * viewer: the parts of the implant that do are drawn faintly, as if seen through the bone, and
+ * the parts out in soft tissue or air are drawn solid.
  */
-export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, eye: Vec3, im: Implant, now: AbutmentNow | null, chosen: boolean): Flat[] | null {
+export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, eye: Vec3, im: Implant, now: AbutmentNow | null, chosen: boolean, hidden: (p: Vec3) => boolean): Flat[] | null {
   const r = im.diameter / 2;
   const L = im.length;
-  const narrow = Math.min(3.5, L * 0.4);
   const at = (t: number): Vec3 => [im.top[0] + im.dir[0] * t, im.top[1] + im.dir[1] * t, im.top[2] + im.dir[2] * t];
   const straight: Vec3 = [-im.dir[0], -im.dir[1], -im.dir[2]];
   const [e1, e2] = across(im.dir);
-
-  // The profile. Crests follow the size shown on the slices; the core tapers from just under
-  // the collar to half the radius at the tip, so the thread deepens as it goes down.
-  const collar = Math.min(1.8, L * 0.16);
-  const crest = (t: number) => (t <= L - narrow ? r : r * (1 - (1 - TIP) * ((t - (L - narrow)) / narrow)));
-  const core = (t: number) => r * (0.9 - 0.4 * Math.max(0, (t - collar) / (L - collar)));
-  const pitch = Math.max(1.25, L / 16);
-  /** The radius at a distance along the implant and an angle round it: thread, valley, collar or bevel. */
-  const radius = (t: number, angle: number): number => {
-    if (t < 0.45) return r * (0.86 + 0.14 * (t / 0.45));
-    if (t < collar) return r;
-    if (t > L - 0.5) return core(L) * (0.55 + 0.45 * ((L - t) / 0.5));
-    const w = wave((t - collar) / pitch - angle / (2 * Math.PI));
-    // A crest a quarter of a turn wide with sloping flanks down into the valley.
-    const up = w < 0.14 || w > 0.86 ? 1 : w < 0.36 ? 1 - (w - 0.14) / 0.22 : w > 0.64 ? (w - 0.64) / 0.22 : 0;
-    return core(t) + (crest(t) - core(t)) * up;
-  };
-  const point = (t: number, angle: number, rad = radius(t, angle)): Vec3 => {
+  const collar = collarOf(im);
+  const pitch = pitchOf(im);
+  const crest = (t: number) => crestAt(im, t);
+  const core = (t: number) => coreAt(im, t);
+  const point = (t: number, angle: number, rad = radiusAt(im, t, angle)): Vec3 => {
     const c = at(t);
     const x = rad * Math.cos(angle);
     const y = rad * Math.sin(angle);
@@ -152,7 +138,7 @@ export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, e
   const toEye = sub(eye, at(L / 2));
   const side: Vec3 = [im.dir[1] * toEye[2] - im.dir[2] * toEye[1], im.dir[2] * toEye[0] - im.dir[0] * toEye[2], im.dir[0] * toEye[1] - im.dir[1] * toEye[0]];
   const sideLength = Math.hypot(side[0], side[1], side[2]);
-  const ends = flatten([ring(im.top, im.dir, 0, radius(0, 0), AROUND), ring(im.top, im.dir, L, radius(L, 0), AROUND)], project);
+  const ends = flatten([ring(im.top, im.dir, 0, crest(0), AROUND), ring(im.top, im.dir, L, crest(L), AROUND)], project);
   if (!ends) return null;
   let silhouette: Flat[] = [];
   if (sideLength > 0.2 * Math.hypot(toEye[0], toEye[1], toEye[2])) {
@@ -186,21 +172,10 @@ export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, e
   }
   let w = 1;
   for (const q of whole) w = Math.max(w, Math.abs((q[0] - a[0]) * nx + (q[1] - a[1]) * ny));
-  const shade = finish(ctx, a[0] + nx * w, a[1] + ny * w, a[0] - nx * w, a[1] - ny * w, TITANIUM);
-  const fillAll = () => {
-    trace(ctx, whole);
-    ctx.fill();
-    for (const end of ends) {
-      trace(ctx, hull(end));
-      ctx.fill();
-    }
-  };
-  ctx.fillStyle = shade;
-  fillAll();
-
-  // The thread itself: a spiral, drawn where it faces the viewer. Its valley is a dark line and
-  // its crest a light one, each as wide as the thread appears, so it reads as ribs at any zoom.
+  const shade = finish(ctx, a[0] + nx * w, a[1] + ny * w, a[0] - nx * w, a[1] - ny * w, PINK_METAL);
   const scale = l / L;
+  const turnPx = pitch * scale;
+  /** One line of the thread's spiral, drawn where it faces the viewer. */
   const spiral = (phase: number, rad: (t: number) => number, color: string, width: number) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -213,10 +188,8 @@ export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, e
       const turn = (turns * i) / steps;
       const t = collar + (turn + phase) * pitch;
       if (t > L - 0.5) break;
-      const angle = turn * 2 * Math.PI;
-      const p = point(t, angle, rad(t));
-      const c = at(t);
-      const flat = dot(sub(p, c), sub(eye, p)) > 0 ? project(p) : null;
+      const p = point(t, turn * 2 * Math.PI, rad(t));
+      const flat = dot(sub(p, at(t)), sub(eye, p)) > 0 ? project(p) : null;
       if (flat && last) {
         ctx.moveTo(last[0], last[1]);
         ctx.lineTo(flat[0], flat[1]);
@@ -226,43 +199,70 @@ export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, e
     ctx.stroke();
     ctx.lineCap = 'butt';
   };
-  const turnPx = pitch * scale;
-  spiral(0.5, (t) => core(t) * 1.02, 'rgba(22,24,30,0.6)', Math.max(1, turnPx * 0.36));
-  // A thin dark line under each crest, then the crest itself catching the light.
-  spiral(0.2, (t) => crest(t) * 0.97, 'rgba(40,43,50,0.45)', Math.max(0.8, turnPx * 0.1));
-  spiral(0, crest, 'rgba(255,255,255,0.9)', Math.max(0.8, turnPx * 0.14));
-
-  // Fine grooves round the collar, and cutting flutes up from the tip.
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(30,33,40,0.5)';
-  for (const t of [collar * 0.45, collar * 0.72]) frontArc(ctx, ring(im.top, im.dir, t, r, AROUND), at(t), eye, project);
-  ctx.strokeStyle = 'rgba(18,20,26,0.8)';
-  ctx.lineWidth = Math.max(1.2, r * scale * 0.22);
-  for (let k = 0; k < 3; k++) {
-    const angle = (k * 2 * Math.PI) / 3;
-    ctx.beginPath();
-    let last: Flat | null = null;
-    for (let i = 0; i <= 6; i++) {
-      // Each flute runs up from the tip, leaning with the thread.
-      const t = L - 0.3 - (i / 6) * Math.min(4.5, L * 0.3);
-      const p = point(t, angle + i * 0.09, crest(t) * 0.97);
-      const flat = dot(sub(p, at(t)), sub(eye, p)) > 0 ? project(p) : null;
-      if (flat && last) {
-        ctx.moveTo(last[0], last[1]);
-        ctx.lineTo(flat[0], flat[1]);
-      }
-      last = flat;
+  /** The whole implant: its body, the thread as ribs of light and shadow, the collar's grooves and its edge. */
+  const paint = () => {
+    ctx.fillStyle = shade;
+    trace(ctx, whole);
+    ctx.fill();
+    for (const end of ends) {
+      trace(ctx, hull(end));
+      ctx.fill();
     }
+    // The valley of the thread is a dark line and its crest a light one, each as wide as the
+    // thread appears, so it reads as ribs at any zoom.
+    spiral(0.5, (t) => core(t) * 1.02, 'rgba(72,14,48,0.62)', Math.max(1, turnPx * 0.36));
+    spiral(0.2, (t) => crest(t) * 0.97, 'rgba(96,24,66,0.42)', Math.max(0.8, turnPx * 0.1));
+    spiral(0, crest, 'rgba(255,246,251,0.92)', Math.max(0.8, turnPx * 0.14));
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(96,24,66,0.5)';
+    for (const t of [collar * 0.45, collar * 0.72]) frontArc(ctx, ring(im.top, im.dir, t, r, AROUND), at(t), eye, project);
+    trace(ctx, whole);
+    ctx.strokeStyle = chosen ? '#fff' : 'rgba(64,16,44,0.9)';
+    ctx.lineWidth = chosen ? 1.5 : 1;
     ctx.stroke();
-  }
+  };
 
-  trace(ctx, whole);
-  // The selected one is edged in the implants' own pink, which is how the other views show it.
-  ctx.strokeStyle = chosen ? '#ff8cc6' : 'rgba(20,22,28,0.9)';
-  ctx.lineWidth = chosen ? 2 : 1;
-  ctx.stroke();
+  // Which stretches of it have bone in front of them, as seen from here. Each short stretch is
+  // tested at three places on the side facing the viewer.
+  const count = Math.max(6, Math.min(40, Math.round(L / 0.8)));
+  const towards = sub(eye, at(L / 2));
+  const lead = dot(towards, im.dir);
+  const flatTowards: Vec3 = [towards[0] - im.dir[0] * lead, towards[1] - im.dir[1] * lead, towards[2] - im.dir[2] * lead];
+  const front = Math.atan2(dot(flatTowards, e2), dot(flatTowards, e1));
+  const behind: boolean[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = (L * (i + 0.5)) / count;
+    let n = 0;
+    for (const turn of [-0.9, 0, 0.9]) if (hidden(point(t, front + turn, crest(t) + 0.4))) n++;
+    behind.push(n >= 2);
+  }
+  /** Limits drawing to the stretches that are, or are not, behind bone. */
+  const only = (want: boolean) => {
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      if (behind[i] !== want) continue;
+      const from = i === 0 ? -0.5 : (L * i) / count - 0.04;
+      const to = i === count - 1 ? L + 0.5 : (L * (i + 1)) / count + 0.04;
+      const rings = flatten([ring(im.top, im.dir, from, crest(Math.max(0, from)) + 0.7, 12), ring(im.top, im.dir, to, crest(Math.min(L, to)) + 0.7, 12)], project);
+      if (!rings) continue;
+      hull(rings.flat()).forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      ctx.closePath();
+    }
+    ctx.clip();
+  };
+  for (const want of [true, false]) {
+    if (!behind.includes(want)) continue;
+    ctx.save();
+    if (behind.includes(!want)) only(want);
+    ctx.globalAlpha = want ? BEHIND : 1;
+    paint();
+    ctx.restore();
+  }
   const outline = hull(whole);
   const body = ends;
+  // The abutment and the implant's top take the same test, as one piece each.
+  ctx.save();
+  ctx.globalAlpha = hidden(at(-1.6)) ? BEHIND + 0.15 : 1;
 
   if (now) {
     // The abutment, seated on the top and bending towards its path.
@@ -292,15 +292,16 @@ export function drawImplant3D(ctx: CanvasRenderingContext2D, project: Project, e
   } else if (dot(straight, sub(eye, im.top)) > 0) {
     // No abutment: the implant's own top, with the socket an abutment would seat in.
     trace(ctx, hull(body[0]));
-    ctx.fillStyle = '#e4e7eb';
+    ctx.fillStyle = '#ffe3f0';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(20,22,28,0.9)';
+    ctx.strokeStyle = 'rgba(64,16,44,0.9)';
     ctx.lineWidth = 1;
     ctx.stroke();
     const c = middle(body[0]);
     trace(ctx, body[0].map((p) => [c[0] + (p[0] - c[0]) * 0.45, c[1] + (p[1] - c[1]) * 0.45] as Flat));
-    ctx.fillStyle = 'rgba(28,30,36,0.85)';
+    ctx.fillStyle = 'rgba(64,16,44,0.88)';
     ctx.fill();
   }
+  ctx.restore();
   return outline;
 }

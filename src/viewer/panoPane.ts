@@ -20,7 +20,8 @@ export interface PanoHost {
   /** Where the cross-sections stand: their image columns, which is the middle one, and how far (mm) they reach above and below the crosshair. */
   sections(): { cols: number[]; middle: number; up: number; down: number } | null;
   /** Each implant's two ends (voxels) and its radius (mm). */
-  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[];
+  /** `profile` is the implant's outer shape: its radius (mm) at fractions of the way from top to tip. */
+  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[];
   /**
    * A press at an image position (column, row), on an implant's body or tip or on neither.
    * True when it was taken: an implant is being placed there, or the one pressed is now dragged.
@@ -398,18 +399,16 @@ export class PanoPane {
       const ux = (b[0] - a[0]) / len;
       const uy = (b[1] - a[1]) / len;
       const outline = (grow: number): [number, number][] => {
-        const r = (im.radius + grow) * this.scale();
+        // Down one side from the top to the tip, then back up the other.
         const g = grow * this.scale();
-        const narrow = Math.min(len * 0.4, 3.5 * this.scale());
-        const end = r - im.radius * 0.28 * this.scale();
-        return [
-          [a[0] - ux * g + uy * r, a[1] - uy * g - ux * r],
-          [b[0] - ux * narrow + uy * r, b[1] - uy * narrow - ux * r],
-          [b[0] + ux * g + uy * end, b[1] + uy * g - ux * end],
-          [b[0] + ux * g - uy * end, b[1] + uy * g + ux * end],
-          [b[0] - ux * narrow - uy * r, b[1] - uy * narrow + ux * r],
-          [a[0] - ux * g - uy * r, a[1] - uy * g + ux * r],
-        ];
+        const last = im.profile.length - 1;
+        const edge = (side: number) =>
+          im.profile.map(([f, radius], i): [number, number] => {
+            const along = f * len + (i === 0 ? -g : i === last ? g : 0);
+            const r = (radius + grow) * this.scale() * side;
+            return [a[0] + ux * along + uy * r, a[1] + uy * along - ux * r];
+          });
+        return [...edge(1), ...edge(-1).reverse()];
       };
       const shape = (grow: number) => {
         ctx.beginPath();
