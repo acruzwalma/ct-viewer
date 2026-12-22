@@ -896,9 +896,37 @@ kbd {
 }
 
 /* Tools that do not apply to a view show it in the pointer. */
-.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='cut']) :is(.pano-pane, .three-pane),
-.panes[data-tool='cut'] .cut-pane {
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi']) :is(.pano-pane, .three-pane),
+.panes[data-tool='cut'] .pano-pane {
   cursor: not-allowed;
+}
+
+.panes[data-tool='cut'] .three-pane {
+  cursor: crosshair;
+}
+
+/* Turn control on a cut through two points. */
+.pane > .pane-spin {
+  left: 10px;
+  bottom: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(20, 23, 28, 0.7);
+  pointer-events: auto;
+  text-shadow: none;
+}
+
+.pane-spin input {
+  width: 150px;
+  accent-color: #ffa94d;
+}
+
+.pane-spin-value {
+  min-width: 34px;
+  text-align: right;
 }
 
 /* One line under the views saying what the current tool does. */

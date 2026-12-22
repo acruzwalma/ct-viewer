@@ -13,6 +13,8 @@ export interface Host3D {
   invalidate(): void;
   tag(x: number, y: number, text: string | null): void;
   toggleMaximise(): void;
+  /** Points to mark on the model (block millimetres): a cut's two ends, or the first one picked. */
+  cutMarks(): Vec3[];
 }
 
 export type Style3D = 'bone' | 'skin' | 'dense' | 'xray';
@@ -109,7 +111,9 @@ export class Pane3D {
       b.textContent = label;
       b.title = hint;
       b.setAttribute('aria-label', hint);
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (ev) => {
+        // Drop focus after a mouse click so no focus ring is left behind on the button.
+        if (ev.detail > 0) b.blur();
         this.yaw = yaw;
         this.pitch = pitch;
         this.target = [0, 0, 0];
@@ -427,6 +431,33 @@ export class Pane3D {
     ctx.beginPath();
     ctx.rect(0, 0, this.rect.w, this.rect.h);
     ctx.clip();
+    // A cut's ends, joined by its line.
+    const project = (mm: Vec3): [number, number] | null => {
+      const r = add(mm, c.eye, -1);
+      const z = dot(r, c.forward);
+      if (z <= 1) return null;
+      return [((dot(r, c.right) / (z * TAN_HALF * aspect) + 1) / 2) * this.rect.w, ((1 - dot(r, c.up) / (z * TAN_HALF)) / 2) * this.rect.h];
+    };
+    const marks = this.host.cutMarks().map(project).filter((m): m is [number, number] => m !== null);
+    if (marks.length === 2) {
+      for (const [color, width] of [['rgba(0,0,0,0.6)', 4], ['#ffa94d', 2]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(marks[0][0], marks[0][1]);
+        ctx.lineTo(marks[1][0], marks[1][1]);
+        ctx.stroke();
+      }
+    }
+    for (const m of marks) {
+      ctx.beginPath();
+      ctx.arc(m[0], m[1], 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffa94d';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     for (const [color, width] of [['rgba(0,0,0,0.6)', 3.5], [COLOR, 1.5]] as const) {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;

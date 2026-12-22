@@ -7,12 +7,43 @@ import { panePlanes, type PaneKind, type Vec3, type Volume } from '../volume';
 import { voxelAt, valueAt, type Frame, type Measurements, type MeasureKind, type PaneView, type Point } from './measure';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
-/** A cut: the view it was drawn on and the line's two ends in that view's millimetre coordinates. */
-export interface CutDef {
+/** A cut drawn as a line on a view: that view, and the line's ends in its millimetre coordinates. */
+export interface LineCut {
+  kind?: 'line';
   source: PaneKind;
   a: Point;
   b: Point;
 }
+
+/**
+ * A cut through two picked points (continuous voxel coordinates). Of all the planes holding
+ * the line between them, the one standing most upright is used, turned about that line by
+ * `spin` degrees.
+ */
+export interface PointsCut {
+  kind: 'points';
+  p: Vec3;
+  q: Vec3;
+  spin: number;
+}
+
+export type CutDef = LineCut | PointsCut;
+
+export const isPoints = (d: CutDef | null | undefined): d is PointsCut => d?.kind === 'points';
+
+/** Millimetres between a cut's two ends. */
+export function cutLength(d: CutDef, spacing: Vec3): number {
+  if (isPoints(d)) return Math.hypot((d.q[0] - d.p[0]) * spacing[0], (d.q[1] - d.p[1]) * spacing[1], (d.q[2] - d.p[2]) * spacing[2]);
+  return Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
+}
+
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const mix3 = (a: Vec3, sa: number, b: Vec3, sb: number): Vec3 => [a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb];
+const unit3 = (a: Vec3): Vec3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
 
 export interface CutHost {
   tool(): string;
@@ -24,6 +55,10 @@ export interface CutHost {
   setWindow(center: number, width: number): void;
   toggleMaximise(): void;
   close(): void;
+  /** Moves one end (0 or 1) of a two-point cut to a new voxel position. */
+  movePoint(index: 0 | 1, voxel: Vec3): void;
+  /** Turns a two-point cut about its line; `settled` is false while the slider is still moving. */
+  spin(degrees: number, settled: boolean): void;
 }
 
 const SLOT = 4;
@@ -35,7 +70,7 @@ const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/>
 const ICON_CLOSE = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 const MEASURE: Record<string, MeasureKind> = { ruler: 'ruler', angle: 'angle', roi: 'roi' };
 
-type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'measure';
+type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'measure' | 'end0' | 'end1';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -68,12 +103,43 @@ export class CutPane {
   private pointers = new Map<number, { x: number; y: number }>();
   private drag: { mode: Mode; x: number; y: number; ax: number; ay: number } | null = null;
   private hover: { x: number; y: number } | null = null;
+  /** For a two-point cut: where its two ends sit in the plane's coordinates. */
+  private ends: [Point, Point] | null = null;
+  private spinBox: HTMLElement;
+  private spinInput: HTMLInputElement;
+  /** Which pair of points the view was last framed on, so adjusting them does not re-frame it. */
+  private framed = '';
 
   constructor(grid: HTMLElement, private renderer: SliceRenderer, private host: CutHost) {
     const e = (this.el = child('div', 'pane cut-pane', grid));
     e.style.setProperty('--plane', COLOR);
     this.title = child('div', 'pane-title', child('div', 'pane-head', e));
     this.readout = child('div', 'pane-readout', e);
+    // Turning a two-point cut about its line shows the bone on every side of, say, an implant.
+    this.spinBox = child('label', 'pane-spin', e);
+    this.spinBox.hidden = true;
+    child('span', '', this.spinBox).textContent = 'Turn';
+    this.spinInput = child('input', '', this.spinBox);
+    this.spinInput.type = 'range';
+    this.spinInput.min = '-90';
+    this.spinInput.max = '90';
+    this.spinInput.step = '1';
+    this.spinInput.title = 'Turn the cut about the line between the two points';
+    const spinValue = child('span', 'pane-spin-value', this.spinBox);
+    const turn = (settled: boolean) => {
+      // Rest at upright when close to it.
+      let v = Number(this.spinInput.value);
+      if (Math.abs(v) < 3) v = 0;
+      spinValue.textContent = `${v}°`;
+      this.host.spin(v, settled);
+    };
+    this.spinInput.addEventListener('input', () => turn(false));
+    this.spinInput.addEventListener('change', () => turn(true));
+    this.spinInput.addEventListener('dblclick', () => {
+      this.spinInput.value = '0';
+      turn(true);
+    });
+
     const tools = child('div', 'pane-tools', e);
     const button = (icon: string, title: string, action: () => void) => {
       const b = child('button', 'pane-btn', tools);
@@ -104,19 +170,32 @@ export class CutPane {
 
   /** The cut's key: measurements made on a cut reappear only on that same cut. */
   static keyOf(d: CutDef): string {
+    if (isPoints(d)) return `cut:points:${[...d.p, ...d.q, d.spin].map((v) => v.toFixed(2)).join(',')}`;
     return `cut:${d.source}:${[...d.a, ...d.b].map((v) => v.toFixed(2)).join(',')}`;
   }
 
-  /** Sets the line and rebuilds the slice through it. */
-  setDef(def: CutDef | null): void {
+  /**
+   * Sets the cut and rebuilds the slice through it. With `quick`, a two-point cut is built at
+   * half detail, for use while it is being turned.
+   */
+  setDef(def: CutDef | null, quick = false): void {
     this.def = def;
     const vol = this.vol;
+    this.spinBox.hidden = !isPoints(def);
     if (!def || !vol) {
       this.frame = null;
       this.image = null;
+      this.ends = null;
+      this.framed = '';
       this.host.invalidate();
       return;
     }
+    if (isPoints(def)) {
+      this.buildThroughPoints(vol, def, quick);
+      return;
+    }
+    this.ends = null;
+    this.framed = '';
     const plane = panePlanes(vol).find((p) => p.kind === def.source)!;
     const { u, v, w } = plane;
     const sp = vol.spacing;
@@ -199,6 +278,137 @@ export class CutPane {
     this.host.invalidate();
   }
 
+  /** Builds the slice through two picked points: the most upright plane holding them, then turned. */
+  private buildThroughPoints(vol: Volume, def: PointsCut, quick: boolean): void {
+    const sp = vol.spacing;
+    const axial = panePlanes(vol).find((pl) => pl.kind === 'axial')!;
+    // Patient directions along the scan's own axes: up, the patient's left, and backward.
+    const axis = (a: number, sign: number): Vec3 => [a === 0 ? sign : 0, a === 1 ? sign : 0, a === 2 ? sign : 0];
+    const up = axis(axial.w, axial.flipW ? 1 : -1);
+    const left = axis(axial.u, axial.flipU ? -1 : 1);
+    const back = axis(axial.v, axial.flipV ? -1 : 1);
+
+    const P: Vec3 = [def.p[0] * sp[0], def.p[1] * sp[1], def.p[2] * sp[2]];
+    const Q: Vec3 = [def.q[0] * sp[0], def.q[1] * sp[1], def.q[2] * sp[2]];
+    const d = unit3([Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]]);
+    // Second direction in the plane: as near upright as the line allows (or front-to-back for a vertical line).
+    let e = mix3(up, 1, d, -dot3(up, d));
+    if (Math.hypot(...e) < 0.05) e = mix3(back, 1, d, -dot3(back, d));
+    e = unit3(e);
+    const turn = (def.spin * Math.PI) / 180;
+    e = mix3(e, Math.cos(turn), cross3(d, e), Math.sin(turn));
+    const n = unit3(cross3(d, e));
+
+    // Picture axes: up the screen is the patient's "up" as seen within the plane, so anatomy stays
+    // the right way round and the line between the points shows at its true tilt.
+    let ev = mix3(up, 1, n, -dot3(up, n));
+    if (Math.hypot(...ev) < 0.05) ev = e;
+    ev = unit3(ev);
+    let eu = cross3(ev, n);
+    const toLeft = dot3(eu, left);
+    if (Math.abs(toLeft) > 0.1 ? toLeft < 0 : dot3(eu, back) < 0) eu = [-eu[0], -eu[1], -eu[2]];
+
+    // The picture covers everything the plane crosses inside the scan.
+    let s0 = Infinity;
+    let s1 = -Infinity;
+    let t0 = Infinity;
+    let t1 = -Infinity;
+    for (let c = 0; c < 8; c++) {
+      const rel: Vec3 = [
+        (c & 1 ? vol.dims[0] * sp[0] : 0) - P[0],
+        (c & 2 ? vol.dims[1] * sp[1] : 0) - P[1],
+        (c & 4 ? vol.dims[2] * sp[2] : 0) - P[2],
+      ];
+      const s = dot3(rel, eu);
+      const t = dot3(rel, ev);
+      s0 = Math.min(s0, s);
+      s1 = Math.max(s1, s);
+      t0 = Math.min(t0, t);
+      t1 = Math.max(t1, t);
+    }
+    const px = Math.min(...sp) * (quick ? 2 : 1);
+    this.mmPerCol = this.mmPerRow = px;
+    this.cols = Math.max(2, Math.min(4096, Math.round((s1 - s0) / px)));
+    this.rows = Math.max(2, Math.min(4096, Math.round((t1 - t0) / px)));
+    this.flip = true;
+
+    const origin = mix3(mix3(P, 1, eu, s0), 1, ev, t0);
+    const o: Vec3 = [origin[0] / sp[0], origin[1] / sp[1], origin[2] / sp[2]];
+    const euV: Vec3 = [eu[0] / sp[0], eu[1] / sp[1], eu[2] / sp[2]];
+    const evV: Vec3 = [ev[0] / sp[0], ev[1] / sp[1], ev[2] / sp[2]];
+    this.frame = { key: CutPane.keyOf(def), label: 'Cut', color: 'cut', o, eu: euV, ev: evV, home: { cut: def } };
+    const rel: Vec3 = [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
+    this.ends = [[-s0, -t0], [dot3(rel, eu) - s0, dot3(rel, ev) - t0]];
+
+    const n2 = this.cols * this.rows;
+    if (!this.image || this.image.length !== n2) this.image = new Int16Array(n2);
+    const out = this.image;
+    const data = vol.data;
+    const [ni, nj, nk] = vol.dims;
+    const sj = ni;
+    const sk = ni * nj;
+    // Step per picture column, in voxels.
+    const dx = euV[0] * px;
+    const dy = euV[1] * px;
+    const dz = euV[2] * px;
+    for (let r = 0; r < this.rows; r++) {
+      const b = (r + 0.5) * px;
+      // Voxel-centre coordinates of the first sample on this row.
+      let x = o[0] + b * evV[0] + 0.5 * dx - 0.5;
+      let y = o[1] + b * evV[1] + 0.5 * dy - 0.5;
+      let z = o[2] + b * evV[2] + 0.5 * dz - 0.5;
+      const row = r * this.cols;
+      for (let c = 0; c < this.cols; c++, x += dx, y += dy, z += dz) {
+        const x0 = Math.floor(x);
+        const y0 = Math.floor(y);
+        const z0 = Math.floor(z);
+        if (x0 < 0 || y0 < 0 || z0 < 0 || x0 >= ni - 1 || y0 >= nj - 1 || z0 >= nk - 1) {
+          out[row + c] = -2000;
+          continue;
+        }
+        const fx = x - x0;
+        const fy = y - y0;
+        const fz = z - z0;
+        const i = x0 + sj * y0 + sk * z0;
+        const c00 = data[i] + (data[i + 1] - data[i]) * fx;
+        const c10 = data[i + sj] + (data[i + sj + 1] - data[i + sj]) * fx;
+        const c01 = data[i + sk] + (data[i + sk + 1] - data[i + sk]) * fx;
+        const c11 = data[i + sk + sj] + (data[i + sk + sj + 1] - data[i + sk + sj]) * fx;
+        const lower = c00 + (c10 - c00) * fy;
+        const upper = c01 + (c11 - c01) * fy;
+        out[row + c] = Math.round(lower + (upper - lower) * fz);
+      }
+    }
+    this.dirty = true;
+
+    // Frame a newly picked pair so both ends and some bone around them fill the view.
+    const pair = [...def.p, ...def.q].map((v) => v.toFixed(1)).join(',');
+    if (pair !== this.framed && this.rect.w > 2) {
+      this.framed = pair;
+      const [w, h] = this.size();
+      const [a0, a1] = this.ends;
+      const wantW = Math.abs(a1[0] - a0[0]) + 50;
+      const wantH = Math.abs(a1[1] - a0[1]) + 50;
+      const base = Math.min(this.rect.w / w, this.rect.h / h) * 0.96;
+      this.zoom = clamp(Math.min(this.rect.w / wantW, this.rect.h / wantH) / base, 1, MAX_ZOOM);
+      this.panX = (a0[0] + a1[0]) / 2 - w / 2;
+      this.panY = h - (a0[1] + a1[1]) / 2 - h / 2;
+    }
+    if (def.spin !== Number(this.spinInput.value)) this.spinInput.value = String(def.spin);
+    this.spinBox.querySelector('.pane-spin-value')!.textContent = `${def.spin}°`;
+    this.host.invalidate();
+  }
+
+  /** Which end of a two-point cut, if either, is within reach of a point of the view. */
+  private endAt(x: number, y: number, reach: number): 0 | 1 | null {
+    if (!this.ends) return null;
+    for (const i of [0, 1] as const) {
+      const [sx, sy] = this.toScreen(this.ends[i][0], this.ends[i][1]);
+      if (Math.hypot(x - sx, y - sy) <= reach + 5) return i;
+    }
+    return null;
+  }
+
   // ---- geometry: plane millimetres (a along the line, b into the depth) <-> view pixels ----
 
   private size(): [number, number] {
@@ -227,6 +437,11 @@ export class CutPane {
     const s = this.scale();
     const v = this.flip ? h - b : b;
     return [(a - w / 2 - this.panX) * s + this.rect.w / 2, (v - h / 2 - this.panY) * s + this.rect.h / 2];
+  }
+
+  /** The picture's extent in the plane's millimetres. */
+  extent(): [number, number] {
+    return this.size();
   }
 
   /** This view as the measurement layer sees it, or null when there is no cut. */
@@ -280,7 +495,7 @@ export class CutPane {
 
   private bind(): void {
     const e = this.el;
-    const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools');
+    const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools, .pane-spin');
 
     e.addEventListener('pointerdown', (ev) => {
       const view = this.view();
@@ -299,12 +514,16 @@ export class CutPane {
       else if (ev.button === 2) mode = 'window';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
       else {
-        const taken = this.host.marks().pointerDown(view, x, y, MEASURE[tool] ?? null, ev.pointerType === 'touch' ? 12 : 6);
+        const reach = ev.pointerType === 'touch' ? 12 : 6;
+        // Existing things first: a measurement's handles, then the cut's own two ends.
+        const end = this.host.marks().hit(view, x, y, reach) ? null : this.endAt(x, y, reach);
+        const taken = end !== null ? null : this.host.marks().pointerDown(view, x, y, MEASURE[tool] ?? null, reach);
         if (taken === 'done') {
           ev.preventDefault();
           return;
         }
-        if (taken === 'drag') mode = 'measure';
+        if (end !== null) mode = end === 0 ? 'end0' : 'end1';
+        else if (taken === 'drag') mode = 'measure';
       }
       this.drag = { mode, x, y, ax: x, ay: y };
       if (mode === 'navigate') this.navigate(x, y);
@@ -324,7 +543,7 @@ export class CutPane {
       if (!d || !known) {
         if (ev.pointerType !== 'touch' && !onControl(ev)) {
           this.hover = { x, y };
-          e.style.cursor = this.host.marks().hover(view, x, y, 6) ?? '';
+          e.style.cursor = this.host.marks().hover(view, x, y, 6) ?? (this.endAt(x, y, 6) !== null ? 'grab' : '');
           this.host.invalidate();
         }
         return;
@@ -334,6 +553,10 @@ export class CutPane {
       d.x = x;
       d.y = y;
       if (d.mode === 'measure') this.host.marks().pointerMove(view, x, y);
+      else if (d.mode === 'end0' || d.mode === 'end1') {
+        // The end stays in the plane on screen; the cut is rebuilt through its new position.
+        this.host.movePoint(d.mode === 'end0' ? 0 : 1, voxelAt(view.frame, this.toPlane(x, y)));
+      }
       else if (d.mode === 'navigate') this.navigate(x, y);
       else if (d.mode === 'pan') {
         const s = this.scale();
@@ -409,9 +632,9 @@ export class CutPane {
 
   overlay(ctx: CanvasRenderingContext2D, dpr: number): void {
     const view = this.view();
-    const length = this.def ? Math.hypot(this.def.b[0] - this.def.a[0], this.def.b[1] - this.def.a[1]) : 0;
+    const length = this.def && this.vol ? cutLength(this.def, this.vol.spacing) : 0;
     const zoom = Math.abs(this.zoom - 1) > 0.005 ? `  ·  ${this.zoom.toFixed(1)}×` : '';
-    const title = view ? `Cut  ·  line ${length.toFixed(1)} mm${zoom}` : 'Cut';
+    const title = !view ? 'Cut' : isPoints(this.def) ? `Cut  ·  ${length.toFixed(1)} mm between the points${zoom}` : `Cut  ·  line ${length.toFixed(1)} mm${zoom}`;
     if (this.title.textContent !== title) this.title.textContent = title;
     let text = '';
     if (view && this.hover && this.vol) {
@@ -426,6 +649,42 @@ export class CutPane {
     ctx.beginPath();
     ctx.rect(0, 0, this.rect.w, this.rect.h);
     ctx.clip();
+    if (this.ends) {
+      // The line between the two picked points, its length, and a handle on each end.
+      const a = this.toScreen(this.ends[0][0], this.ends[0][1]);
+      const b = this.toScreen(this.ends[1][0], this.ends[1][1]);
+      for (const [color, width] of [['rgba(0,0,0,0.6)', 3.5], [COLOR, 1.5]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+      }
+      for (const h of [a, b]) {
+        ctx.beginPath();
+        ctx.rect(h[0] - 5, h[1] - 5, 10, 10);
+        ctx.fillStyle = COLOR;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const text = `${length.toFixed(1)} mm`;
+      ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const tw = ctx.measureText(text).width + 12;
+      const far = b[0] >= a[0] ? b : a;
+      const lx = clamp(far[0] + 12, 4, this.rect.w - tw - 4);
+      const ly = clamp(far[1] - 10, 30, this.rect.h - 30);
+      ctx.fillStyle = 'rgba(10,12,16,0.78)';
+      ctx.beginPath();
+      ctx.roundRect(lx, ly - 10, tw, 20, 5);
+      ctx.fill();
+      ctx.fillStyle = COLOR;
+      ctx.fillText(text, lx + 6, ly);
+    }
     this.host.marks().draw(ctx, view);
 
     // Scale bar, as on the slice views.

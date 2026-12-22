@@ -6,7 +6,7 @@ import {
   type Bounds, type PaneKind, type PanePlane, type Vec3, type Volume,
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
-import { CutPane, type CutDef } from './cutPane';
+import { CutPane, cutLength, isPoints, type CutDef, type LineCut } from './cutPane';
 import { Measurements, type Frame, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
@@ -34,6 +34,8 @@ export interface Context {
   selected: boolean;
   pendingAngle: boolean;
   hasCut: boolean;
+  /** True after the first of a cut's two points has been picked. */
+  picking: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -163,7 +165,9 @@ export class Viewer {
   private cutOn = false;
   private cutMax = false;
   /** A cut line being drawn; it becomes the cut when the pointer is released. */
-  private cutDraft: CutDef | null = null;
+  private cutDraft: LineCut | null = null;
+  /** The first of two picked points (continuous voxel coordinates), waiting for the second. */
+  private cutPick: Vec3 | null = null;
   private loupe: { x: number; y: number } | null = null;
   private over: Over = null;
   private lastContext = '';
@@ -253,7 +257,19 @@ export class Viewer {
     this.cutPane = new CutPane(this.grid, this.renderer, {
       tool: () => this.tool,
       marks: () => this.marks,
-      navigate: (voxel) => this.moveCross(voxel),
+      navigate: (voxel) => {
+        // With the Cut tool a click picks an end; otherwise it moves the slice views.
+        if (this.tool === 'cut') this.pickCutPoint(voxel.map((v) => v + 0.5) as Vec3);
+        else this.moveCross(voxel);
+      },
+      movePoint: (index, voxel) => {
+        const def = this.cutPane.def;
+        if (isPoints(def)) this.setCut({ ...def, p: index === 0 ? voxel : def.p, q: index === 1 ? voxel : def.q });
+      },
+      spin: (degrees, settled) => {
+        const def = this.cutPane.def;
+        if (isPoints(def)) this.setCut({ ...def, spin: degrees }, !settled);
+      },
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -277,7 +293,17 @@ export class Viewer {
     this.pane3d = new Pane3D(this.grid, this.volumeRenderer, {
       tool: () => this.tool,
       crosshairMm: () => this.cross.map((c, a) => (c + 0.5) * this.vol!.spacing[a]) as Vec3,
-      navigateMm: (mm) => this.moveCross(mm.map((v, a) => Math.floor(v / this.vol!.spacing[a])) as Vec3),
+      navigateMm: (mm) => {
+        const voxel = mm.map((v, a) => v / this.vol!.spacing[a]) as Vec3;
+        if (this.tool === 'cut') this.pickCutPoint(voxel);
+        else this.moveCross(voxel.map(Math.floor) as Vec3);
+      },
+      cutMarks: () => {
+        const def = this.cutPane.def;
+        const sp = this.vol!.spacing;
+        const points = this.cutPick ? [this.cutPick] : this.cutOn && isPoints(def) ? [def.p, def.q] : [];
+        return points.map((v) => [v[0] * sp[0], v[1] * sp[1], v[2] * sp[2]] as Vec3);
+      },
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -314,6 +340,7 @@ export class Viewer {
     this.vol3d = null;
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
+    this.cutPick = null;
     this.cutPane.setVolume(vol);
     this.threeReady = this.panoReady = null;
     this.pane3d.setVolume(null, vol.axes);
@@ -469,6 +496,7 @@ export class Viewer {
       selected: this.marks.selected !== null,
       pendingAngle: this.marks.awaiting(),
       hasCut: this.cutOn,
+      picking: this.cutPick !== null,
     };
     const key = JSON.stringify(context);
     if (key === this.lastContext) return;
@@ -503,7 +531,7 @@ export class Viewer {
       (ev) => {
         if (ev.button !== 0 || (ev.target as HTMLElement).closest('.pane-tools, .pane-views')) return;
         const measuring = !!MEASURE_TOOLS[this.tool];
-        if (this.tool === 'cut') this.note(el, 'Draw the cut on one of the slice views.');
+        if (this.tool === 'cut' && over === 'pano') this.note(el, 'Pick the two ends on a slice view or on the 3D model.');
         else if (measuring && over === 'pano') {
           this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the slice views to this spot: measure there.');
         } else if (measuring && over === 'three') {
@@ -577,6 +605,11 @@ export class Viewer {
   /** Abandons a half-drawn angle and clears the selection. */
   cancelMeasurement(): void {
     this.marks.cancel();
+    if (this.cutPick) {
+      this.cutPick = null;
+      this.emitContext();
+      this.invalidate();
+    }
     if (this.marks.selected !== null) {
       this.marks.selected = null;
       this.events.onMeasurements(this.marks.summary());
@@ -633,10 +666,32 @@ export class Viewer {
 
   // ---- cut ------------------------------------------------------------------------------
 
-  /** Shows the slice through a line drawn on one of the views, or removes it with null. */
-  private setCut(def: CutDef | null): void {
-    this.cutPane.setDef(def);
-    const on = !!def && Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) >= 2;
+  /**
+   * One end of a cut picked by a click, on any view or the 3D model. The second pick makes the
+   * cut through both and goes back to browsing.
+   */
+  private pickCutPoint(voxel: Vec3): void {
+    const first = this.cutPick;
+    if (!first) {
+      this.cutPick = voxel;
+      this.emitContext();
+      this.invalidate();
+      return;
+    }
+    this.cutPick = null;
+    if (cutLength({ kind: 'points', p: first, q: voxel, spin: 0 }, this.vol!.spacing) < 1) {
+      this.emitContext();
+      return;
+    }
+    this.setCut({ kind: 'points', p: first, q: voxel, spin: 0 });
+    this.setTool('crosshair');
+    this.emitContext();
+  }
+
+  /** Shows a cut, or removes it with null. `quick` builds a two-point cut at half detail. */
+  private setCut(def: CutDef | null, quick = false): void {
+    this.cutPane.setDef(def, quick);
+    const on = !!def && cutLength(def, this.vol!.spacing) >= (isPoints(def) ? 1 : 2);
     if (on !== this.cutOn || (on && (this.panoOn || this.threeOn))) {
       this.cutOn = on;
       if (on) this.panoOn = this.panoMax = this.threeOn = this.threeMax = false;
@@ -658,7 +713,7 @@ export class Viewer {
   /** Which part of the cut line is within reach of a point on its source view. */
   private cutAt(p: Pane, x: number, y: number, reach: number): 'cutA' | 'cutB' | 'cutMove' | null {
     const def = this.cutPane.def;
-    if (!this.cutOn || !def || def.source !== p.kind) return null;
+    if (!this.cutOn || !def || isPoints(def) || def.source !== p.kind) return null;
     const view = this.view(p);
     const a = view.toScreen(def.a[0], def.a[1]);
     const b = view.toScreen(def.b[0], def.b[1]);
@@ -671,8 +726,61 @@ export class Viewer {
     return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) <= reach ? 'cutMove' : null;
   }
 
+  /**
+   * For a cut through two points: where its plane crosses this slice (dashed), and the points
+   * themselves, solid when they lie on this slice and hollow when they lie on another.
+   */
+  private drawCutPoints(ctx: CanvasRenderingContext2D, p: Pane): void {
+    const def = this.cutPane.def;
+    const pts = this.cutPick ? [this.cutPick] : this.cutOn && isPoints(def) ? [def.p, def.q] : [];
+    if (pts.length === 0) return;
+    const pl = p.plane!;
+    const sp = this.vol!.spacing;
+    const view = this.view(p);
+    const level = this.cross[pl.w] + 0.5;
+    const screen = (v: Vec3) => view.toScreen(v[pl.u] * sp[pl.u], v[pl.v] * sp[pl.v]);
+
+    const frame = pts.length === 2 ? this.cutPane.view()?.frame : null;
+    if (frame) {
+      // Points of the plane are o + a*eu + b*ev; on this slice their coordinate along w equals `level`.
+      const [w, h] = this.cutPane.extent();
+      const ends: Vec3[] = [];
+      const at = (a: number, b: number): Vec3 => [frame.o[0] + a * frame.eu[0] + b * frame.ev[0], frame.o[1] + a * frame.eu[1] + b * frame.ev[1], frame.o[2] + a * frame.eu[2] + b * frame.ev[2]];
+      if (Math.abs(frame.ev[pl.w]) >= Math.abs(frame.eu[pl.w]) && Math.abs(frame.ev[pl.w]) > 1e-6) {
+        for (const a of [0, w]) ends.push(at(a, (level - frame.o[pl.w] - a * frame.eu[pl.w]) / frame.ev[pl.w]));
+      } else if (Math.abs(frame.eu[pl.w]) > 1e-6) {
+        for (const b of [0, h]) ends.push(at((level - frame.o[pl.w] - b * frame.ev[pl.w]) / frame.eu[pl.w], b));
+      }
+      if (ends.length === 2) {
+        const a = screen(ends[0]);
+        const b = screen(ends[1]);
+        ctx.strokeStyle = CUT_COLOR;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    for (const v of pts) {
+      const [x, y] = screen(v);
+      const here = Math.abs(v[pl.w] - level) <= 0.5;
+      ctx.beginPath();
+      ctx.arc(x, y, here ? 5 : 6, 0, Math.PI * 2);
+      ctx.lineWidth = here ? 1 : 1.5;
+      if (here) {
+        ctx.fillStyle = CUT_COLOR;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      } else ctx.strokeStyle = CUT_COLOR;
+      ctx.stroke();
+    }
+  }
+
   /** Draws the cut's line and its two handles on the view it was drawn on. */
-  private drawCutLine(ctx: CanvasRenderingContext2D, p: Pane, def: CutDef): void {
+  private drawCutLine(ctx: CanvasRenderingContext2D, p: Pane, def: LineCut): void {
     const view = this.view(p);
     const a = view.toScreen(def.a[0], def.a[1]);
     const b = view.toScreen(def.b[0], def.b[1]);
@@ -1196,7 +1304,7 @@ export class Viewer {
           case 'cutA':
           case 'cutB':
           case 'cutMove': {
-            const def = this.cutPane.def!;
+            const def = this.cutPane.def as LineCut;
             const view = this.view(p);
             const now = view.toPlane(x, y);
             const was = view.toPlane(x - dx, y - dy);
@@ -1253,11 +1361,18 @@ export class Viewer {
       if (this.drag?.mode === 'cutNew') {
         // A click without a drag is not a cut: keep whatever was there before.
         const def = this.cutDraft;
+        const d = this.drag;
         this.cutDraft = null;
         if (def && Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) >= 2) {
           this.setCut(def);
           // One cut at a time: go back to browsing so a stray drag does not replace it.
           this.setTool('crosshair');
+        } else if (d.moved < 4) {
+          // A click, not a drag: it picks one end of a cut through two points.
+          const view = this.view(d.pane);
+          const f = view.frame;
+          const [a, b] = view.toPlane(d.ax, d.ay);
+          this.pickCutPoint([f.o[0] + a * f.eu[0] + b * f.ev[0], f.o[1] + a * f.eu[1] + b * f.ev[1], f.o[2] + a * f.eu[2] + b * f.ev[2]]);
         }
       }
       // After a pinch, the finger left on the glass should not start dragging the tool.
@@ -1555,7 +1670,8 @@ export class Viewer {
 
     if (this.panoOn && this.pano && p.kind === 'axial') this.drawArch(ctx, p);
     const cutLine = this.cutDraft ?? (this.cutOn ? this.cutPane.def : null);
-    if (cutLine?.source === p.kind) this.drawCutLine(ctx, p, cutLine);
+    if (cutLine && !isPoints(cutLine) && cutLine.source === p.kind) this.drawCutLine(ctx, p, cutLine);
+    this.drawCutPoints(ctx, p);
     this.marks.draw(ctx, this.view(p));
 
     // A ring around the point being read out by a touch long-press, visible past the fingertip.

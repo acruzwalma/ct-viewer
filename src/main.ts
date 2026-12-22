@@ -37,7 +37,7 @@ const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
 let currentTool: Tool = 'crosshair';
-let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false };
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -137,7 +137,7 @@ const TOOL_TIPS: Record<Tool, string> = {
   ruler: 'Drag from one point to the other',
   angle: 'Drag the first arm into the corner, then click where the second arm ends',
   roi: 'Drag an ellipse over the area to read its average grey value and size',
-  cut: 'Draw a line across what you want to slice through',
+  cut: 'Click the two ends of what you want to see, on any view or the 3D model  ·  or drag a line across a slice',
   scroll: 'Drag up or down to move through slices',
   window: 'Drag up or down for brightness, left or right for contrast',
   pan: 'Drag to move the image',
@@ -157,13 +157,16 @@ function showTip(): void {
     text = measuring || currentTool === 'cut'
       ? 'This tool does not work on the panoramic  ·  click a spot to bring the slice views there'
       : 'Click a spot to bring the slice views there  ·  wheel zooms  ·  right-drag changes its brightness';
-  } else if (context.over === 'three') {
-    text = measuring || currentTool === 'cut'
+  } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
+  else if (context.over === 'three') {
+    text = measuring
       ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
-      : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
+      : currentTool === 'cut'
+        ? 'Click one end on the model, then the other  ·  drag still turns it'
+        : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
   else if (context.over === 'cut' && currentTool === 'crosshair') text = 'Click to bring the slice views here  ·  wheel zooms  ·  measure here as on any view';
-  else if (context.hasCut && currentTool === 'crosshair') text = 'Drag the orange squares to turn the cut, or its line to move it';
+  else if (context.hasCut && currentTool === 'crosshair') text = 'Drag the orange squares to adjust the cut  ·  its length shows on the cut view';
   tip.textContent = text;
 }
 
