@@ -46,8 +46,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   up with the wrong jaw, “Adjust segmentation” lets it be painted over (right-drag) and moved to
   the other jaw, or removed from both (for streaks from metal). The brush takes the voxels of
   the jaw on show that lie under its circle, from the surface to a depth equal to the circle's
-  width, and no others; they are shown in red until Apply gives them away. A click on paint takes
-  that stroke off, and Ctrl+Z or Undo takes a stroke or a change back. The spine and the other bones of the neck are a part of their own, shown
+  width, and no others; they are shown in red until Apply gives them away. A stroke or click that
+  starts on paint rubs out the paint under the brush, and Ctrl+Z or Undo takes a stroke or a
+  change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants

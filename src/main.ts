@@ -173,7 +173,7 @@ function showTip(): void {
           : 'Click a spot to bring the cross-sections there  ·  wheel steps them along the jaw  ·  Ctrl-wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three' && context.fixingJaws && currentTool === 'crosshair') {
-    text = 'Right-drag to paint what does not belong: what is red is what goes  ·  click paint to take it off  ·  Apply or Enter  ·  left-drag turns the model  ·  Ctrl+Z undoes  ·  Esc clears the paint';
+    text = 'Right-drag to paint what does not belong: what is red is what goes  ·  start on red to rub paint out  ·  Apply or Enter  ·  left-drag turns the model  ·  Ctrl+Z undoes  ·  Esc clears the paint';
   } else if (context.over === 'three' && context.implant && currentTool === 'crosshair') {
     text = 'Drag the implant to slide it across the picture  ·  drag the round handle at its tip to tilt it  ·  turn the model to move it the other way  ·  check it on the cross-sections';
   } else if (context.over === 'three') {

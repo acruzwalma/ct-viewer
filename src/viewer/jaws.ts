@@ -21,12 +21,15 @@ export class Jaws {
   private volume: Volume3D | null = null;
   /** For every voxel: 1 lower jaw, 2 upper jaw and skull, 3 spine and neck, 4 removed by the user, 0 nothing. */
   private part: Uint8Array | null = null;
-  /** Strokes painted and not yet applied: the voxels under each. */
-  private strokes: Int32Array[] = [];
+  /**
+   * Strokes made and not yet applied, in order: the voxels under each, and whether it painted
+   * them or rubbed paint off them.
+   */
+  private strokes: { voxels: Int32Array; erase: boolean }[] = [];
   /** Changes applied: the voxels changed and what each was before, for taking them back. */
   private applied: { voxels: Int32Array; before: Uint8Array }[] = [];
   private made: { want: JawPart; data: Uint8Array } | null = null;
-  private leaving: { mask: Uint8Array; mm3: number } | null = null;
+  private leaving: { mask: Uint8Array; mm3: number; count: number } | null = null;
   /** The occlusal plane found with the separation, or null before that. */
   plane: OcclusalPlane | null = null;
   /** How long the separation took, for the record. */
@@ -53,9 +56,26 @@ export class Jaws {
     return this.applied.length + this.strokes.length;
   }
 
-  /** True when something has been painted that has not been applied yet. */
+  /** True when there is paint waiting to be applied. */
   get painted(): boolean {
-    return this.strokes.length > 0;
+    return (this.going()?.count ?? 0) > 0;
+  }
+
+  /** Every voxel that is painted and waiting, once each. */
+  paintedVoxels(): Int32Array {
+    const mask = this.going()?.mask;
+    if (!mask) return new Int32Array(0);
+    const seen = new Set<number>();
+    for (const stroke of this.strokes) {
+      if (stroke.erase) continue;
+      for (let q = 0; q < stroke.voxels.length; q++) if (mask[stroke.voxels[q]]) seen.add(stroke.voxels[q]);
+    }
+    return Int32Array.from(seen);
+  }
+
+  /** True when a voxel is painted and waiting. */
+  isPainted(voxel: number): boolean {
+    return this.going()?.mask[voxel] === 255;
   }
 
   start(volume: Volume3D, where: JawWhere): void {
@@ -87,29 +107,32 @@ export class Jaws {
   /** Adds a painted stroke: the voxels under the brush. Nothing changes until it is applied. */
   paint(voxels: Int32Array): void {
     if (!voxels.length || !this.part) return;
-    this.strokes.push(voxels);
+    this.strokes.push({ voxels, erase: false });
     this.leaving = null;
     this.onChange();
   }
 
-  /** Takes the paint off a voxel: the whole stroke that painted it goes. False if it is not painted. */
-  unpaint(voxel: number): boolean {
-    for (let s = this.strokes.length - 1; s >= 0; s--) {
-      if (!this.strokes[s].includes(voxel)) continue;
-      this.strokes.splice(s, 1);
-      this.leaving = null;
-      this.onChange();
-      return true;
-    }
-    return false;
+  /** Rubs paint off the voxels under the brush. Those that were not painted are unaffected. */
+  erase(voxels: Int32Array): void {
+    if (!voxels.length || !this.part || !this.strokes.length) return;
+    this.strokes.push({ voxels, erase: true });
+    this.leaving = null;
+    // With no paint left there is nothing to keep, or to undo.
+    if (!this.going()?.count) this.strokes = [];
+    this.leaving = null;
+    this.onChange();
   }
 
   /** Gives everything painted to a jaw, or to nothing. False when nothing is painted. */
   apply(to: PaintTo): boolean {
     const part = this.part;
-    if (!part || !this.strokes.length) return false;
-    // A voxel painted by two strokes is changed once.
-    const all = Int32Array.from(new Set(this.strokes.flatMap((s) => Array.from(s))));
+    const mask = this.going()?.mask;
+    if (!part || !mask) return false;
+    // Every voxel still painted, once each.
+    const painted: number[] = [];
+    for (let p = 0; p < mask.length; p++) if (mask[p]) painted.push(p);
+    if (!painted.length) return false;
+    const all = Int32Array.from(painted);
     const before = new Uint8Array(all.length);
     for (let q = 0; q < all.length; q++) {
       before[q] = part[all[q]];
@@ -148,25 +171,30 @@ export class Jaws {
   }
 
   /**
-   * What is painted and waiting: 255 for each painted voxel, else 0, and how much bone that
-   * is. Null when nothing is painted.
+   * What is painted and waiting: 255 for each painted voxel, else 0; how many voxels; and how
+   * much bone that is. Null when no stroke has been made.
    */
-  going(): { mask: Uint8Array; mm3: number } | null {
+  going(): { mask: Uint8Array; mm3: number; count: number } | null {
     const v = this.volume;
     if (!v || !this.part || !this.strokes.length) return null;
     if (this.leaving) return this.leaving;
     const mask = new Uint8Array(this.part.length);
     const bone = (v.levels.bone + 0.015) * 255;
     let n = 0;
+    let count = 0;
+    // The strokes in the order they were made: paint goes on, and is rubbed off again.
     for (const stroke of this.strokes) {
-      for (let q = 0; q < stroke.length; q++) {
-        const p = stroke[q];
-        if (mask[p]) continue;
-        mask[p] = 255;
-        if (v.data[p] >= bone) n++;
+      const to = stroke.erase ? 0 : 255;
+      for (let q = 0; q < stroke.voxels.length; q++) {
+        const p = stroke.voxels[q];
+        if (mask[p] === to) continue;
+        mask[p] = to;
+        const step = to ? 1 : -1;
+        count += step;
+        if (v.data[p] >= bone) n += step;
       }
     }
-    this.leaving = { mask, mm3: n * v.voxelMm[0] * v.voxelMm[1] * v.voxelMm[2] };
+    this.leaving = { mask, mm3: n * v.voxelMm[0] * v.voxelMm[1] * v.voxelMm[2], count };
     return this.leaving;
   }
 

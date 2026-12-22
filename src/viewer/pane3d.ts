@@ -105,6 +105,9 @@ export class Pane3D {
   /** Brush radius in view pixels, the stroke being painted (view pixels), and where the pointer is. */
   private brush = 9;
   private stroke: [number, number][] | null = null;
+  /** True while the stroke in hand is rubbing paint out, and while the pointer rests on paint. */
+  private rubbing = false;
+  private overPaint = false;
   /** Working space for a stroke: which voxels it has already taken. */
   private painting: Uint8Array | null = null;
   private hoverAt: [number, number] | null = null;
@@ -490,6 +493,55 @@ export class Pane3D {
     return true;
   }
 
+  /**
+   * The painted voxels a rubbing-out stroke passes over: every one that is drawn under the brush
+   * on screen, however deep it lies, so that no paint is left behind where the brush has been.
+   */
+  private paintUnder(stroke: [number, number][]): Int32Array {
+    const v = this.volume;
+    if (!v) return new Int32Array(0);
+    const mm = v.voxelMm;
+    const [ni, nj] = v.dims;
+    const c = this.camera();
+    const aspect = this.rect.w / this.rect.h;
+    const r = this.brush + 1;
+    // Places along the stroke close enough together that their circles cover it.
+    const points: [number, number][] = [stroke[0]];
+    for (let q = 1; q < stroke.length; q++) {
+      const [x0, y0] = points[points.length - 1];
+      const [x1, y1] = stroke[q];
+      const n = Math.floor(Math.hypot(x1 - x0, y1 - y0) / Math.max(1.5, r / 3));
+      for (let e = 1; e <= n; e++) points.push([x0 + ((x1 - x0) * e) / n, y0 + ((y1 - y0) * e) / n]);
+    }
+    const out: number[] = [];
+    for (const p of this.jaws.paintedVoxels()) {
+      const i = p % ni;
+      const j = Math.floor(p / ni) % nj;
+      const k = Math.floor(p / (ni * nj));
+      const rel: Vec3 = [(i + 0.5) * mm[0] - c.eye[0], (j + 0.5) * mm[1] - c.eye[1], (k + 0.5) * mm[2] - c.eye[2]];
+      const z = dot(rel, c.forward);
+      if (z <= 1) continue;
+      const x = ((dot(rel, c.right) / (z * TAN_HALF * aspect) + 1) / 2) * this.rect.w;
+      const y = ((1 - dot(rel, c.up) / (z * TAN_HALF)) / 2) * this.rect.h;
+      for (const [px, py] of points) {
+        if ((x - px) * (x - px) + (y - py) * (y - py) <= r * r) {
+          out.push(p);
+          break;
+        }
+      }
+    }
+    return Int32Array.from(out);
+  }
+
+  /** True when the surface under a point of the view is painted and waiting. */
+  private onPaint(x: number, y: number): boolean {
+    const v = this.volume;
+    const hit = v && this.jaws.painted ? this.pick(x, y) : null;
+    if (!v || !hit) return false;
+    const mm = v.voxelMm;
+    return this.jaws.isPainted(Math.floor(hit[0] / mm[0]) + v.dims[0] * (Math.floor(hit[1] / mm[1]) + v.dims[1] * Math.floor(hit[2] / mm[2])));
+  }
+
   /** What painted bone is to join: the other jaw, or nothing. */
   private paintTo(): 1 | 2 | 4 {
     return this.actionSelect.value === 'remove' ? 4 : this.part === 'lower' ? 2 : 1;
@@ -596,12 +648,12 @@ export class Pane3D {
     const going = this.fixing && this.part !== 'all' ? this.jaws.going() : null;
     const removing = this.actionSelect.value === 'remove';
     this.applyButton.hidden = !this.jaws.painted;
-    this.applyButton.disabled = !going;
-    this.adjustNote.textContent = !going
+    this.applyButton.disabled = !going || !going.count;
+    this.adjustNote.textContent = !going || !going.count
       ? 'Right-drag to paint what does not belong'
       : going.mm3 < 0.5
           ? 'Nothing there to take'
-          : `The red part (${going.mm3 < 100 ? going.mm3.toFixed(0) + ' mm³' : (going.mm3 / 1000).toFixed(1) + ' cm³'}) will be ${removing ? 'removed' : 'moved'}`;
+          : `The red part (${going.mm3 < 100 ? going.mm3.toFixed(0) + ' mm³' : (going.mm3 / 1000).toFixed(1) + ' cm³'}) will be ${removing ? 'removed' : 'moved'}  ·  start on red to rub out`;
   }
 
   // ---- camera ---------------------------------------------------------------------------
@@ -817,7 +869,11 @@ export class Pane3D {
         mode = 'implant';
         this.held = { part: on.part, top: [...on.implant.top], from: on.part === 'tip' ? tipOf(on.implant) : [...on.implant.top], anchor: [x, y], handle: on.handle, moving: false, menu: on.chosen && on.part === 'body' ? on.implant.id : null };
       }
-      if (mode === 'paint') this.stroke = [[x, y]];
+      if (mode === 'paint') {
+        // A stroke that starts on paint rubs paint out; one that starts anywhere else paints.
+        this.rubbing = this.onPaint(x, y);
+        this.stroke = [[x, y]];
+      }
       this.drag = { mode, x, y, travelled: 0 };
       ev.preventDefault();
     });
@@ -848,6 +904,8 @@ export class Pane3D {
       if (this.fixing) {
         // The brush is drawn round the pointer, and the stroke under it while painting.
         this.hoverAt = (ev.target as HTMLElement).closest?.('.pane-tools, .pane-views, .pane-adjust') ? null : [x, y];
+        // Over paint, the brush shows that it will rub out.
+        if (!d) this.overPaint = this.hoverAt !== null && this.jaws.painted && this.onPaint(x, y);
         if (d?.mode === 'paint' && this.stroke) {
           const last = this.stroke[this.stroke.length - 1];
           if (Math.hypot(x - last[0], y - last[1]) >= 2) this.stroke.push([x, y]);
@@ -926,11 +984,9 @@ export class Pane3D {
       if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
         // While adjusting, a click is one dab of the brush.
         if (this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) {
-          // A click on paint takes that stroke off again; anywhere else it is one dab of the brush.
-          const hit = this.pick(d.x, d.y);
-          const mm = this.volume.voxelMm;
-          const at = hit ? Math.floor(hit[0] / mm[0]) + this.volume.dims[0] * (Math.floor(hit[1] / mm[1]) + this.volume.dims[1] * Math.floor(hit[2] / mm[2])) : -1;
-          if (at < 0 || !this.jaws.unpaint(at)) this.jaws.paint(this.voxelsUnder([[d.x, d.y]]));
+          // A click is one dab of the brush: on paint it rubs the paint out, anywhere else it paints.
+          if (this.onPaint(d.x, d.y)) this.jaws.erase(this.paintUnder([[d.x, d.y]]));
+          else this.jaws.paint(this.voxelsUnder([[d.x, d.y]]));
         }
         else {
           const hit = this.pick(d.x, d.y);
@@ -938,8 +994,12 @@ export class Pane3D {
         }
       }
       if (d && d.mode === 'paint' && this.stroke) {
-        if (ev.type === 'pointerup') this.jaws.paint(this.voxelsUnder(this.stroke));
+        if (ev.type === 'pointerup') {
+          if (this.rubbing) this.jaws.erase(this.paintUnder(this.stroke));
+          else this.jaws.paint(this.voxelsUnder(this.stroke));
+        }
         this.stroke = null;
+        this.rubbing = false;
         this.host.invalidate();
       }
     };
@@ -1101,7 +1161,7 @@ export class Pane3D {
     if (this.fixing) {
       // The stroke being painted, and the brush round the pointer.
       if (this.stroke) {
-        ctx.strokeStyle = 'rgba(255, 170, 60, 0.4)';
+        ctx.strokeStyle = this.rubbing ? 'rgba(235, 240, 245, 0.45)' : 'rgba(255, 170, 60, 0.4)';
         ctx.lineWidth = this.brush * 2;
         ctx.lineCap = ctx.lineJoin = 'round';
         ctx.beginPath();
@@ -1110,11 +1170,15 @@ export class Pane3D {
         ctx.stroke();
       }
       if (this.hoverAt) {
-        ctx.strokeStyle = 'rgba(255, 190, 90, 0.95)';
+        // An orange ring paints; a white dashed one rubs paint out.
+        const rub = this.stroke ? this.rubbing : this.overPaint;
+        ctx.strokeStyle = rub ? 'rgba(245, 248, 250, 0.95)' : 'rgba(255, 190, 90, 0.95)';
+        ctx.setLineDash(rub ? [4, 3] : []);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(this.hoverAt[0], this.hoverAt[1], this.brush, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
     for (const m of marks) {
