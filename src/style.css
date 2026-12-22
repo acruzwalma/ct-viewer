@@ -575,20 +575,39 @@ kbd {
   grid-template-rows: minmax(0, 1fr);
 }
 
-/* A cut beside the view it was drawn on: two by two. */
+/* A cut on the left, large, with the three slice views stacked beside it for orientation. */
 .cut-pane {
   display: none;
 }
 
 .layout-cut {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 
 .layout-cut .cut-pane {
   display: block;
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+
+.layout-cut .pane:not(.cut-pane) {
   grid-column: 2;
+}
+
+.portrait .layout-cut {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr);
+}
+
+.portrait .layout-cut .cut-pane {
+  grid-column: 1 / span 3;
   grid-row: 1;
+}
+
+.portrait .layout-cut .pane:not(.cut-pane) {
+  grid-column: auto;
+  grid-row: 2;
 }
 
 .layout-cutmax .pane:not(.cut-pane) {

@@ -415,6 +415,17 @@ export class CutPane {
     this.host.invalidate();
   }
 
+  /**
+   * The point the magnifier should show on this view, if any: an end being dragged, or, with a
+   * measuring tool chosen, wherever the pointer is.
+   */
+  loupePoint(): Point | null {
+    if (this.ends && this.drag?.mode === 'end0') return this.ends[0];
+    if (this.ends && this.drag?.mode === 'end1') return this.ends[1];
+    if (this.hover && !this.drag && MEASURE[this.host.tool()]) return this.toPlane(this.hover.x, this.hover.y);
+    return null;
+  }
+
   /** Which end of a two-point cut, if either, is within reach of a point of the view. */
   private endAt(x: number, y: number, reach: number): 0 | 1 | null {
     if (!this.ends) return null;
@@ -568,8 +579,13 @@ export class CutPane {
       d.y = y;
       if (d.mode === 'measure') this.host.marks().pointerMove(view, x, y);
       else if (d.mode === 'end0' || d.mode === 'end1') {
-        // The end stays in the plane on screen; the cut is rebuilt through its new position.
-        this.host.movePoint(d.mode === 'end0' ? 0 : 1, voxelAt(view.frame, this.toPlane(x, y)));
+        // The end stays in the plane on screen and moves by as much as the pointer does; the cut
+        // is rebuilt through its new position.
+        const i = d.mode === 'end0' ? 0 : 1;
+        const now = this.toPlane(x, y);
+        const was = this.toPlane(x - dx, y - dy);
+        const at = this.ends![i];
+        this.host.movePoint(i, voxelAt(view.frame, [at[0] + now[0] - was[0], at[1] + now[1] - was[1]]));
       }
       else if (d.mode === 'navigate') this.navigate(x, y);
       else if (d.mode === 'pan') {

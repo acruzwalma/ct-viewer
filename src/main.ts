@@ -134,9 +134,9 @@ try {
 
 const TOOL_TIPS: Record<Tool, string> = {
   crosshair: 'Click to move all views  ·  wheel scrolls slices  ·  right-drag changes brightness  ·  double-click enlarges a view',
-  ruler: 'Drag from one point to the other',
-  angle: 'Drag the first arm into the corner, then click where the second arm ends',
-  roi: 'Drag an ellipse over the area to read its average grey value and size',
+  ruler: 'Click one point, then the other  ·  or drag between them  ·  the magnifier shows the exact spot',
+  angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
+  roi: 'Click one corner of the area, then the opposite corner  ·  or drag across it',
   cut: 'Click the two ends of what you want to see, on any view or the 3D model  ·  or drag a line across a slice',
   scroll: 'Drag up or down to move through slices',
   window: 'Drag up or down for brightness, left or right for contrast',
@@ -152,7 +152,7 @@ function showTip(): void {
   if (!on) return;
   const measuring = currentTool === 'ruler' || currentTool === 'angle' || currentTool === 'roi';
   let text = TOOL_TIPS[currentTool];
-  if (context.pendingAngle) text = 'Click where the second arm ends  ·  Esc cancels';
+  if (context.pendingAngle) text = 'Click to place the next point  ·  Esc cancels';
   else if (context.over === 'pano') {
     text = measuring || currentTool === 'cut'
       ? 'This tool does not work on the panoramic  ·  click a spot to bring the slice views there'
@@ -170,7 +170,9 @@ function showTip(): void {
       ? 'Wheel turns the cut about the line  ·  Ctrl-wheel zooms  ·  drag the orange squares to set the ends'
       : 'Wheel slides the cut sideways  ·  Ctrl-wheel zooms  ·  click to bring the slice views here';
   }
-  else if (context.hasCut && currentTool === 'crosshair') text = 'Drag the orange squares to adjust the cut  ·  its length shows on the cut view';
+  else if (context.hasCut && currentTool === 'crosshair') text = context.cutThroughPoints
+    ? 'Click an orange circle to bring the slices to that end, or drag it to move the end  ·  the magnifier shows the exact spot'
+    : 'Drag the orange squares to adjust the cut';
   tip.textContent = text;
 }
 

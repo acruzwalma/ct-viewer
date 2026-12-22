@@ -88,7 +88,7 @@ interface Pane {
 }
 
 /** A tool, one crosshair line being dragged, or a touch long-press reading values. */
-type DragMode = Tool | 'lineU' | 'lineV' | 'probe' | 'measure' | 'cutNew' | 'cutA' | 'cutB' | 'cutMove';
+type DragMode = Tool | 'lineU' | 'lineV' | 'probe' | 'measure' | 'cutNew' | 'cutA' | 'cutB' | 'cutMove' | 'cutP0' | 'cutP1';
 
 const CUT_COLOR = '#ffa94d';
 /** Magnifier shown while a measurement point is dragged: size in pixels and enlargement. */
@@ -184,6 +184,8 @@ export class Viewer {
       this.emitContext();
       this.invalidate();
     },
+    // A finished measurement puts the tool away, and the magnifier with it.
+    () => this.setTool('crosshair'),
   );
 
   constructor(private stage: HTMLElement, private events: ViewerEvents) {
@@ -725,9 +727,53 @@ export class Viewer {
     return this.cutOn;
   }
 
-  /** Which part of the cut line is within reach of a point on its source view. */
-  private cutAt(p: Pane, x: number, y: number, reach: number): 'cutA' | 'cutB' | 'cutMove' | null {
+  /**
+   * The point the magnifier should show and the plane it is on: a measurement point being placed
+   * or dragged, a cut's end being dragged, or, with a measuring tool chosen, the pointer itself.
+   */
+  private loupeTarget(): { key: string; point: Point } | null {
+    const measuring = this.marks.dragging();
+    if (measuring) return measuring;
+    const d = this.drag;
     const def = this.cutPane.def;
+    if (d && (d.mode === 'cutP0' || d.mode === 'cutP1') && isPoints(def)) {
+      const v = d.mode === 'cutP0' ? def.p : def.q;
+      const pl = d.pane.plane!;
+      const sp = this.vol!.spacing;
+      return { key: this.view(d.pane).frame.key, point: [v[pl.u] * sp[pl.u], v[pl.v] * sp[pl.v]] };
+    }
+    const onCut = this.cutPane.loupePoint();
+    const cutView = this.cutPane.view();
+    if (onCut && cutView) return { key: cutView.frame.key, point: onCut };
+    if (MEASURE_TOOLS[this.tool] && this.hover && !d) {
+      const view = this.view(this.hover.pane);
+      return { key: view.frame.key, point: view.toPlane(this.hover.x, this.hover.y) };
+    }
+    return null;
+  }
+
+  /** Brings the slice views to one end of a cut through points, so it is adjusted on its own slice. */
+  private showCutEnd(which: 'cutP0' | 'cutP1'): void {
+    const def = this.cutPane.def;
+    if (isPoints(def)) this.moveCross((which === 'cutP0' ? def.p : def.q).map(Math.floor) as Vec3);
+  }
+
+  /** Which part of the cut line is within reach of a point on its source view. */
+  private cutAt(p: Pane, x: number, y: number, reach: number): 'cutA' | 'cutB' | 'cutMove' | 'cutP0' | 'cutP1' | null {
+    const def = this.cutPane.def;
+    // While a new pair is half picked the old ends are hidden, so they cannot be grabbed.
+    if (this.cutPick) return null;
+    if (this.cutOn && isPoints(def)) {
+      // The two ends of a cut through points can be dragged on any slice view.
+      const sp = this.vol!.spacing;
+      const pl = p.plane!;
+      const view = this.view(p);
+      for (const [mode, v] of [['cutP0', def.p], ['cutP1', def.q]] as const) {
+        const s = view.toScreen(v[pl.u] * sp[pl.u], v[pl.v] * sp[pl.v]);
+        if (Math.hypot(x - s[0], y - s[1]) <= reach + 5) return mode;
+      }
+      return null;
+    }
     if (!this.cutOn || !def || isPoints(def) || def.source !== p.kind) return null;
     const view = this.view(p);
     const a = view.toScreen(def.a[0], def.a[1]);
@@ -1246,6 +1292,7 @@ export class Viewer {
       }
       this.drag = { pane: p, mode, pointerId: ev.pointerId, x, y, acc: 0, ax: x, ay: y, moved: 0 };
       if (mode === 'crosshair') this.crossTo(p, x, y);
+      if (mode === 'cutP0' || mode === 'cutP1') this.showCutEnd(mode);
 
       if (touch && mode !== 'measure') {
         // Holding a finger still reads out the value under it, as hovering does with a mouse.
@@ -1316,6 +1363,23 @@ export class Viewer {
             this.cutDraft = { source: p.kind, a: this.view(p).toPlane(d.ax, d.ay), b: this.view(p).toPlane(x, y) };
             this.invalidate();
             break;
+          case 'cutP0':
+          case 'cutP1': {
+            // The end moves within this slice's plane and keeps its depth. It moves by as much as
+            // the pointer does, so a click that is slightly off the marker does not shift it.
+            const def = this.cutPane.def;
+            if (!isPoints(def)) break;
+            const pl = p.plane!;
+            const sp = this.vol!.spacing;
+            const view = this.view(p);
+            const now = view.toPlane(x, y);
+            const was = view.toPlane(x - dx, y - dy);
+            const moved: Vec3 = [...(d.mode === 'cutP0' ? def.p : def.q)];
+            moved[pl.u] = clamp(moved[pl.u] + (now[0] - was[0]) / sp[pl.u], 0, this.vol!.dims[pl.u]);
+            moved[pl.v] = clamp(moved[pl.v] + (now[1] - was[1]) / sp[pl.v], 0, this.vol!.dims[pl.v]);
+            this.setCut({ ...def, p: d.mode === 'cutP0' ? moved : def.p, q: d.mode === 'cutP1' ? moved : def.q });
+            break;
+          }
           case 'cutA':
           case 'cutB':
           case 'cutMove': {
@@ -1361,6 +1425,8 @@ export class Viewer {
         const over = this.onControl(ev);
         const onMeasure = over ? null : this.marks.hover(this.view(p), x, y, 6);
         const onCut = over || onMeasure ? null : this.cutAt(p, x, y, 6);
+        // No readout or magnifier while the pointer is over the view's own buttons or slider.
+        if (over) this.hover = null;
         const line = over || onMeasure || onCut || MEASURE_TOOLS[this.tool] || this.tool === 'cut' ? null : this.lineAt(p, x, y, 6);
         e.style.cursor = onMeasure ?? (onCut ? (onCut === 'cutMove' ? 'move' : 'grab') : line === 'u' ? 'ew-resize' : line === 'v' ? 'ns-resize' : line === 'both' ? 'move' : '');
         this.invalidate();
@@ -1372,6 +1438,8 @@ export class Viewer {
       if (this.pointers.size < 2) this.pinch = null;
       this.clearPress();
       if (this.drag?.mode === 'probe') this.hover = null;
+      // The other two slice views follow an end once it has been put down.
+      if (this.drag?.mode === 'cutP0' || this.drag?.mode === 'cutP1') this.showCutEnd(this.drag.mode);
       if (this.drag?.mode === 'measure') this.marks.pointerUp(this.view(this.drag.pane));
       if (this.drag?.mode === 'cutNew') {
         // A click without a drag is not a cut: keep whatever was there before.
@@ -1564,7 +1632,7 @@ export class Viewer {
     // Magnifier: while a measurement point is dragged, the area around it is drawn again enlarged
     // from the scan itself, so the extra detail is real.
     this.loupe = null;
-    const held = this.marks.dragging();
+    const held = this.loupeTarget();
     if (held) {
       const slicePane = this.panes.find((p) => p.rect.w > 2 && this.view(p).frame.key === held.key);
       const cutView = this.cutPane.view();

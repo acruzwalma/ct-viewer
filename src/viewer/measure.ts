@@ -169,13 +169,19 @@ export class Measurements {
   /** The point last grabbed on the selected measurement; arrow keys nudge it. */
   private active: Part = 'body';
   /** An angle whose second arm still follows the pointer, waiting for the click that places it. */
-  private pending: Measurement | null = null;
+  private pending: { m: Measurement; index: number } | null = null;
+  /** True while the press that places a pending point is held; its release may finish the measurement. */
+  private placing = false;
   /** Where the selected measurement's delete button was last drawn. */
   private deleteAt: { id: number; x: number; y: number } | null = null;
   /** Which view drew that delete button. */
   private shownIn: PlaneColor | null = null;
 
-  constructor(private volume: () => Volume | null, private changed: () => void) {}
+  /**
+   * `finished` is called when a new measurement has all its points, whether it was dragged out
+   * or placed click by click.
+   */
+  constructor(private volume: () => Volume | null, private changed: () => void, private finished: () => void = () => {}) {}
 
   // ---- queries --------------------------------------------------------------------------
 
@@ -203,7 +209,7 @@ export class Measurements {
     return [0, 1, 2, 3].map((k) => [(k === 0 || k === 3 ? a : b)[0], (k < 2 ? a : b)[1]] as Point);
   }
 
-  /** True while an angle is waiting for the click that places its second arm. */
+  /** True while a measurement is waiting for a click to place its next point. */
   awaiting(): boolean {
     return this.pending !== null;
   }
@@ -211,7 +217,12 @@ export class Measurements {
   /** The point being dragged right now, and the plane it is on, for the magnifier. */
   dragging(): { key: string; point: Point } | null {
     const g = this.grab;
-    if (!g || g.part === 'body') return null;
+    if (!g) {
+      // A point still following the pointer counts as held.
+      const w = this.pending;
+      return w ? { key: w.m.frame.key, point: w.m.points[w.index] } : null;
+    }
+    if (g.part === 'body') return null;
     const pts = g.m.kind === 'roi' ? this.corners(g.m) : g.m.points;
     return { key: g.m.frame.key, point: pts[g.part] };
   }
@@ -308,13 +319,14 @@ export class Measurements {
    * measurement, 'done' when it was fully handled (a delete), or null when it was not for us.
    */
   pointerDown(view: PaneView, x: number, y: number, tool: MeasureKind | null, reach: number): 'drag' | 'done' | null {
-    if (this.pending && this.shown(view, this.pending)) {
-      const m = this.pending;
-      this.pending = null;
-      m.points[2] = this.point(view, x, y);
+    if (this.pending && this.shown(view, this.pending.m)) {
+      // This press places the point that has been following the pointer; dragging still adjusts it.
+      const { m, index } = this.pending;
+      m.points[index] = this.point(view, x, y);
       this.refresh(m);
-      this.grab = { m, part: 2, last: view.toPlane(x, y), creating: false };
-      this.active = 2;
+      this.active = m.kind === 'roi' ? 2 : index;
+      this.grab = { m, part: this.active, last: view.toPlane(x, y), creating: false };
+      this.placing = true;
       this.changed();
       return 'drag';
     }
@@ -374,34 +386,58 @@ export class Measurements {
   pointerUp(view: PaneView): void {
     const g = this.grab;
     this.grab = null;
-    if (!g?.creating) return;
+    if (!g) return;
     const m = g.m;
+
+    if (this.placing && this.pending?.m === m) {
+      // The pending point has just been placed.
+      const index = this.pending.index;
+      this.placing = false;
+      this.pending = null;
+      if (m.kind === 'angle' && index === 1) this.startSecondArm(view, m);
+      else this.finished();
+      this.changed();
+      return;
+    }
+    this.placing = false;
+    if (!g.creating) return;
+
     const a = this.screen(view, m, m.points[0]);
     const b = this.screen(view, m, m.points[1]);
     if (Math.hypot(a[0] - b[0], a[1] - b[1]) < MIN_DRAG_PX) {
-      // A click without a drag: nothing worth keeping.
-      this.remove(m.id);
+      // A click, not a drag: the first point is placed and the second now follows the pointer
+      // until the next click.
+      this.pending = { m, index: 1 };
+      this.changed();
       return;
     }
-    if (m.kind === 'angle') {
-      // The drag drew the first arm into the corner. Start the second arm at 60 degrees so it is
-      // visible at once; it then follows the pointer until the next press places it.
-      const dx = a[0] - b[0];
-      const dy = a[1] - b[1];
-      const cos = Math.cos(Math.PI / 3);
-      const sin = Math.sin(Math.PI / 3);
-      m.points[2] = this.point(view, b[0] + dx * cos - dy * sin, b[1] + dx * sin + dy * cos);
-      this.pending = m;
-      this.refresh(m);
-      this.changed();
-    }
+    if (m.kind === 'angle') this.startSecondArm(view, m);
+    else this.finished();
   }
 
-  /** Mouse movement with no button down: steers a pending angle and reports the cursor to show. */
+  /**
+   * An angle's first arm is in place. Start the second at 60 degrees so it is visible at once;
+   * it then follows the pointer until the next click places it.
+   */
+  private startSecondArm(view: PaneView, m: Measurement): void {
+    const a = this.screen(view, m, m.points[0]);
+    const b = this.screen(view, m, m.points[1]);
+    const dx = a[0] - b[0];
+    const dy = a[1] - b[1];
+    const cos = Math.cos(Math.PI / 3);
+    const sin = Math.sin(Math.PI / 3);
+    m.points[2] = this.point(view, b[0] + dx * cos - dy * sin, b[1] + dx * sin + dy * cos);
+    this.pending = { m, index: 2 };
+    this.refresh(m);
+    this.changed();
+  }
+
+  /** Mouse movement with no button down: steers a point waiting to be placed and reports the cursor to show. */
   hover(view: PaneView, x: number, y: number, reach: number): string | null {
-    if (this.pending && this.shown(view, this.pending)) {
-      this.pending.points[2] = this.point(view, x, y);
-      this.refresh(this.pending);
+    if (this.pending && this.shown(view, this.pending.m)) {
+      const { m, index } = this.pending;
+      m.points[index] = this.point(view, x, y);
+      this.refresh(m);
       this.changed();
       return 'crosshair';
     }
@@ -413,15 +449,16 @@ export class Measurements {
   /** Drops an angle that is still waiting for its second arm. */
   cancel(): void {
     if (!this.pending) return;
-    const id = this.pending.id;
+    const id = this.pending.m.id;
     this.pending = null;
+    this.placing = false;
     this.remove(id);
   }
 
   remove(id: number): void {
     this.items = this.items.filter((m) => m.id !== id);
     if (this.selected === id) this.selected = null;
-    if (this.pending?.id === id) this.pending = null;
+    if (this.pending?.m.id === id) this.pending = null;
     if (this.grab?.m.id === id) this.grab = null;
     this.changed();
   }
