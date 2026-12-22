@@ -39,7 +39,7 @@ const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
 let currentTool: Tool = 'crosshair';
-let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false };
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false, placing: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -141,7 +141,7 @@ const TOOL_TIPS: Record<Tool, string> = {
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
   roi: 'Click one corner of the area, then the opposite corner  ·  or drag across it',
   cut: 'Click the two ends of what you want to see, on any view or the 3D model  ·  or drag a line across a slice',
-  implant: 'Click on the bone where the top of the implant should sit, on a cross-section or a slice view',
+  implant: 'Click where the top of the implant goes, on any view or the 3D model  ·  then click where its tip goes',
   scroll: 'Drag up or down to move through slices',
   window: 'Drag up or down for brightness, left or right for contrast',
   pan: 'Drag to move the image',
@@ -156,22 +156,29 @@ function showTip(): void {
   if (!on) return;
   const measuring = currentTool === 'ruler' || currentTool === 'angle' || currentTool === 'roi';
   let text = TOOL_TIPS[currentTool];
-  if (context.pendingAngle) text = 'Click to place the next point  ·  Esc cancels';
+  if (context.placing) text = 'Now click where the tip goes, on any view or the 3D model  ·  double-click for a standard upright implant  ·  Esc cancels';
+  else if (context.pendingAngle) text = 'Click to place the next point  ·  Esc cancels';
   else if (context.over === 'pano') {
-    text = measuring || currentTool === 'cut' || currentTool === 'implant'
+    text = measuring || currentTool === 'cut'
       ? 'This tool does not work on the panoramic  ·  click a spot, then use it on the cross-sections below'
-      : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
+      : currentTool === 'implant'
+        ? TOOL_TIPS.implant
+        : context.implant
+          ? 'Drag the implant to slide it along the jaw  ·  drag the round handle at its tip to tilt it  ·  click elsewhere to move the cross-sections'
+          : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three') {
-    text = measuring || currentTool === 'implant'
+    text = measuring
       ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
       : currentTool === 'cut'
         ? 'Click one end on the model, then the other  ·  drag still turns it'
+        : currentTool === 'implant'
+        ? 'Click where the top goes on the model, then where the tip goes  ·  drag still turns it'
         : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
   } else if (context.implant && currentTool === 'crosshair') {
     text = context.alongImplant && context.over === 'cut'
       ? 'Wheel turns the view about the implant  ·  drag the implant to move it, its tip to tilt it  ·  Delete removes it'
-      : 'Drag the implant to move it  ·  drag its tip to tilt it  ·  click its label to change the size  ·  Delete removes it';
+      : 'Drag the implant to move it  ·  drag the round handle at its tip to tilt it  ·  click its label to change the size  ·  Delete removes it';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
   else if (context.over === 'sections' && currentTool === 'crosshair') {
     text = 'Wheel steps along the jaw  ·  Ctrl-wheel zooms  ·  click to bring the other views here  ·  Distance measures true size';

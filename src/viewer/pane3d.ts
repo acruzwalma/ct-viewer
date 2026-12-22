@@ -18,6 +18,9 @@ export interface Host3D {
   cutMarks(): Vec3[];
   /** Implants to draw over the model: each as rings of points round it (block millimetres), top ring first. */
   implants(): { rings: Vec3[][]; chosen: boolean; text: string }[];
+  /** While an implant is being placed, it points at this place on the model under the pointer. */
+  aimMm(positionMm: Vec3): void;
+  aiming(): boolean;
 }
 
 export type Style3D = 'bone' | 'skin' | 'dense' | 'xray';
@@ -323,6 +326,10 @@ export class Pane3D {
         return;
       }
       const d = this.drag;
+      if (!d && this.volume && this.host.aiming()) {
+        const hit = this.pick(x, y);
+        if (hit) this.host.aimMm(hit);
+      }
       if (!d || !known) return;
       const dx = x - d.x;
       const dy = y - d.y;

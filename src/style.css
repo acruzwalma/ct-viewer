@@ -938,12 +938,12 @@ kbd {
 }
 
 /* Tools that do not apply to a view show it in the pointer. */
-.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='implant']) :is(.pano-pane, .three-pane),
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi']) :is(.pano-pane, .three-pane),
 .panes[data-tool='cut'] .pano-pane {
   cursor: not-allowed;
 }
 
-.panes[data-tool='cut'] .three-pane {
+.panes:is([data-tool='cut'], [data-tool='implant']) .three-pane {
   cursor: crosshair;
 }
 

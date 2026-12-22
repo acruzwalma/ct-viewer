@@ -29,6 +29,13 @@ const DEFAULT: [number, number] = [4.0, 10];
 /** The tip narrows to this share of the diameter. */
 const TIP = 0.72;
 const AROUND = 28;
+/** A second click this close to the first (mm) asks for a standard implant, not a direction. */
+const SAME_SPOT_MM = 2;
+/** Radius of the tilt handle, in pixels. */
+const HANDLE = 9;
+/** The pointer over the tilt handle: a turning arrow. */
+export const TURN_CURSOR =
+  `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-12 -12 24 24"><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#000" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#fff"/></svg>')}") 12 12, grab`;
 const FONT = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
 
 type Part = 'body' | 'tip' | 'menu' | 'delete';
@@ -39,8 +46,12 @@ export interface ImplantHost {
   apical(top: Vec3): Vec3;
   /** Something changed; `moving` is true while an implant is still being dragged. */
   changed(moving: boolean): void;
-  /** A new implant has been put down. */
+  /** A new implant has been put down, tip and all. */
   placed(): void;
+  /** A drag has ended and moved an implant's top by this much (mm). */
+  moved(by: Vec3): void;
+  /** Shows a word beside the pointer (stage coordinates) while dragging, or hides it with null. */
+  tag(x: number, y: number, text: string | null): void;
   /** The label of an implant was clicked; it sits at this place on the stage, from `top` down to `bottom`. */
   menu(implant: Implant, x: number, top: number, bottom: number): void;
 }
@@ -112,7 +123,9 @@ export class Implants {
   items: Implant[] = [];
   selected: number | null = null;
   private nextId = 1;
-  private grab: { im: Implant; part: 'body' | 'tip'; last: [number, number]; off: number; moved: boolean } | null = null;
+  private grab: { im: Implant; part: 'body' | 'tip'; last: [number, number]; off: number; from: Vec3; key: string | null } | null = null;
+  /** A new implant whose top has been clicked and whose tip still follows the pointer. */
+  private pending: { im: Implant; upright: Vec3 } | null = null;
   /** The view an implant was last touched in; its label is shown there and arrow keys move it in that plane. */
   focus: string | null = null;
   /** Where the selected implant's label was last drawn, by view. */
@@ -127,6 +140,103 @@ export class Implants {
   /** True while an implant is being dragged. */
   active(): boolean {
     return this.grab !== null;
+  }
+
+  /** True between the two clicks that place an implant. */
+  placing(): boolean {
+    return this.pending !== null;
+  }
+
+  /** The view an implant is being dragged in, if it is one of the flat views. */
+  draggedIn(): string | null {
+    return this.grab?.key ?? null;
+  }
+
+  // ---- placing: the top, then the tip ---------------------------------------------------
+
+  /**
+   * A click with the Implant tool at a place in the scan. The first puts the top there and the
+   * implant then follows the pointer; the second fixes the tip. Returns true for the first.
+   */
+  point(at: Vec3, key: string | null): boolean {
+    const w = this.pending;
+    if (w) {
+      this.aim(at);
+      this.pending = null;
+      this.host.placed();
+      this.host.changed(false);
+      return false;
+    }
+    const upright = unit(this.host.apical(at));
+    const im: Implant = { id: this.nextId++, top: at, dir: upright, diameter: DEFAULT[0], length: DEFAULT[1] };
+    this.items.push(im);
+    this.selected = im.id;
+    this.focus = key;
+    this.pending = { im, upright };
+    this.host.changed(true);
+    return true;
+  }
+
+  /**
+   * Points the implant being placed at a place in the scan. Its length is the nearest real
+   * size. On the spot it was started from there is no direction to take, so it stands upright
+   * at the usual size: that is what a double-click gives.
+   */
+  aim(at: Vec3): void {
+    const w = this.pending;
+    if (!w) return;
+    const to = add(at, w.im.top, -1);
+    const far = Math.hypot(...to);
+    if (far < SAME_SPOT_MM) {
+      w.im.dir = w.upright;
+      w.im.length = DEFAULT[1];
+    } else {
+      w.im.dir = unit(to);
+      w.im.length = [...LENGTHS, ...LONG_LENGTHS].reduce((best, l) => (Math.abs(l - far) < Math.abs(best - far) ? l : best));
+    }
+    this.host.changed(true);
+  }
+
+  /** Abandons an implant whose tip has not been clicked yet. Returns true if there was one. */
+  cancel(): boolean {
+    const w = this.pending;
+    if (!w) return false;
+    this.pending = null;
+    this.remove(w.im.id);
+    return true;
+  }
+
+  // ---- dragging from a view that is not flat (the panoramic) ----------------------------
+
+  /** Starts a drag of an implant's body or tip; the caller then says where it should go. */
+  begin(id: number, part: 'body' | 'tip'): Implant | null {
+    const im = this.get(id);
+    if (!im) return null;
+    this.selected = id;
+    this.grab = { im, part, last: [0, 0], off: 0, from: [...im.top], key: null };
+    this.host.changed(false);
+    return im;
+  }
+
+  /** Puts the top of the implant being dragged at a place in the scan. */
+  slideTo(top: Vec3): void {
+    if (!this.grab) return;
+    this.grab.im.top = top;
+    this.host.changed(true);
+  }
+
+  /** Turns the implant being dragged, about its top, to point at a place in the scan. */
+  turnTo(at: Vec3): void {
+    if (!this.grab) return;
+    const to = add(at, this.grab.im.top, -1);
+    if (Math.hypot(...to) > 0.5) this.grab.im.dir = unit(to);
+    this.host.changed(true);
+  }
+
+  /** How far an implant leans from upright, in degrees. */
+  tilt(im: Implant): number {
+    const up = unit(this.host.apical(im.top));
+    return (Math.acos(Math.max(-1, Math.min(1, dot(im.dir, up)))) * 180) / Math.PI;
   }
 
   // ---- geometry -------------------------------------------------------------------------
@@ -204,6 +314,30 @@ export class Implants {
     return Math.abs(at.off) <= (im.diameter / 2) * TIP + 0.3 ? at : null;
   }
 
+  /** Draws the tilt handle: a ring with a turning arrow, so it reads as "this end swings". */
+  static drawHandle(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.beginPath();
+    ctx.arc(x, y, HANDLE, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.strokeStyle = ctx.fillStyle = '#b02a6b';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(x, y, 4.6, Math.PI * 0.9, Math.PI * 0.45, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 5.6, y + 6.4);
+    ctx.lineTo(x - 0.6, y + 5.4);
+    ctx.lineTo(x - 4, y + 1.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineCap = 'butt';
+  }
+
   // ---- pointer --------------------------------------------------------------------------
 
   hit(view: PaneView, x: number, y: number, reach: number): { im: Implant; part: Part } | null {
@@ -219,7 +353,7 @@ export class Implants {
     for (const im of order) {
       if (im.id === this.selected) {
         const tip = this.tipHandle(view, pl, im);
-        if (tip && Math.hypot(x - tip.x, y - tip.y) <= reach + 5) return { im, part: 'tip' };
+        if (tip && Math.hypot(x - tip.x, y - tip.y) <= reach + HANDLE) return { im, part: 'tip' };
       }
       if (Implants.within(this.outline(view, pl, im, 0), x, y, reach)) return { im, part: 'body' };
     }
@@ -233,6 +367,11 @@ export class Implants {
   pointerDown(view: PaneView, x: number, y: number, placing: boolean, reach: number): 'drag' | 'done' | null {
     const pl = this.plane(view);
     if (!pl) return null;
+    if (this.pending) {
+      // The second click: the tip.
+      this.point(this.place(view, pl, x, y), view.frame.key);
+      return 'done';
+    }
     const h = this.hit(view, x, y, reach);
     if (h?.part === 'delete') {
       this.remove(h.im.id);
@@ -247,21 +386,14 @@ export class Implants {
       this.selected = h.im.id;
       this.focus = view.frame.key;
       const at = h.part === 'tip' ? this.project(view, pl, tipOf(h.im)) : null;
-      this.grab = { im: h.im, part: h.part as 'body' | 'tip', last: view.toPlane(x, y), off: at ? at.off : 0, moved: false };
+      this.grab = { im: h.im, part: h.part as 'body' | 'tip', last: view.toPlane(x, y), off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key };
       this.host.changed(false);
       return 'drag';
     }
     if (placing) {
-      const top = this.place(view, pl, x, y);
-      const im: Implant = { id: this.nextId++, top, dir: unit(this.host.apical(top)), diameter: DEFAULT[0], length: DEFAULT[1] };
-      this.items.push(im);
-      this.selected = im.id;
-      this.focus = view.frame.key;
-      // It can be slid into place before the button is let go.
-      this.grab = { im, part: 'body', last: view.toPlane(x, y), off: 0, moved: false };
-      this.host.changed(true);
-      this.host.placed();
-      return 'drag';
+      // The first click: the top. The implant now follows the pointer until the tip is clicked.
+      this.point(this.place(view, pl, x, y), view.frame.key);
+      return 'done';
     }
     if (this.selected !== null) {
       this.selected = null;
@@ -285,21 +417,31 @@ export class Implants {
       if (Math.hypot(...towards) > 0.5) g.im.dir = unit(towards);
     }
     g.last = [a, b];
-    g.moved = true;
+    this.host.tag((view.left ?? 0) + x, (view.top ?? 0) + y, g.part === 'body' ? 'Move' : `Tilt ${this.tilt(g.im).toFixed(0)}°`);
     this.host.changed(true);
   }
 
   pointerUp(): void {
     const g = this.grab;
     this.grab = null;
-    if (g) this.host.changed(false);
+    if (!g) return;
+    this.host.tag(0, 0, null);
+    this.host.changed(false);
+    const by = add(g.im.top, g.from, -1);
+    if (Math.hypot(...by) > 0) this.host.moved(by);
   }
 
   /** The cursor to show over an implant, or null when the pointer is not on one. */
   hover(view: PaneView, x: number, y: number, reach: number): string | null {
+    const pl = this.plane(view);
+    if (this.pending && pl) {
+      // Between the two clicks the implant points at wherever the pointer is.
+      this.aim(this.place(view, pl, x, y));
+      return 'crosshair';
+    }
     const h = this.hit(view, x, y, reach);
     if (!h) return null;
-    return h.part === 'body' ? 'move' : h.part === 'tip' ? 'grab' : 'pointer';
+    return h.part === 'body' ? 'move' : h.part === 'tip' ? TURN_CURSOR : 'pointer';
   }
 
   // ---- changes --------------------------------------------------------------------------
@@ -331,6 +473,7 @@ export class Implants {
     this.items = [];
     this.selected = null;
     this.grab = null;
+    this.pending = null;
     this.focus = null;
     this.labels.clear();
   }
@@ -374,23 +517,18 @@ export class Implants {
       ctx.stroke();
       if (!chosen) continue;
 
-      const tip = this.tipHandle(view, pl, im);
-      if (tip) {
-        ctx.beginPath();
-        ctx.arc(tip.x, tip.y, 5, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
+      const placing = this.pending?.im === im;
+      const tip = placing ? null : this.tipHandle(view, pl, im);
+      if (tip) Implants.drawHandle(ctx, tip.x, tip.y);
+      this.focus ??= view.frame.key;
       if (view.frame.key !== this.focus) continue;
       // Its size, which opens the size menu, and a cross to remove it: beside its topmost point.
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       const right = Math.max(...body.map((p) => p[0]));
       const text = Implants.sizeText(im);
       ctx.font = FONT;
-      const w = ctx.measureText(text).width + 12 + 16 + 22;
+      // While it is still being placed the label only says the size.
+      const w = ctx.measureText(text).width + 12 + (placing ? 0 : 16 + 22);
       const h = 22;
       const x = Math.max(4, Math.min(view.width - w - 26, right + 10));
       const y = Math.max(28, Math.min(view.height - h - 24, high[1] - h - 12));
@@ -405,6 +543,7 @@ export class Implants {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, x + 6, y + h / 2 + 0.5);
+      if (placing) continue;
       // A small arrow: the label opens a menu.
       const ax = x + w - 22 - 11;
       ctx.beginPath();

@@ -29,12 +29,14 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   slider turns it about the line, which stays put on screen. Click an end's circle on a slice view
   to bring the slices to it, or drag it to adjust it. Dragging a line on a slice view gives a slice
   standing square to that view.
-- Virtual implants: click on the bone where the top should sit and a 4.0 × 10 mm implant appears,
-  pointing away from the bite. Drag it to move it, drag its tip to tilt it, and click its label
-  for the diameter and length. Each implant is an object in the scan, so every view shows exactly
-  where its own plane cuts it: cross-sections, slices, the cut view, the panoramic and the 3D
-  model. A dashed line marks 1.5 mm of clearance. For implants set at an angle there are longer
-  lengths and a view along the implant, which the wheel turns about it.
+- Virtual implants: click where the top goes, then where the tip goes, on any view, the
+  panoramic or the 3D model; the implant follows the pointer between the clicks and its length
+  snaps to the nearest size. A double-click gives a standard upright 4.0 × 10 mm. Afterwards it
+  moves in the directions of the picture it is dragged on (along the jaw on the panoramic, cheek
+  to tongue on a cross-section), the round handle at its tip tilts it about its top, and its
+  label opens the diameters and lengths. Each implant is an object in the scan, so every view
+  shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A view along
+  the implant, which the wheel turns about it, is there for implants set at an angle.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text. Points are placed by clicking or dragging.
@@ -106,9 +108,12 @@ npm run dev
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
 - Measurements and implants are not saved; they are cleared when another scan is opened or the page closes.
-- Implants are a generic tapered shape, not any manufacturer's. They cannot be placed or dragged
-  on the panoramic or the 3D model, only shown there, and on the 3D model they are drawn over
-  the bone even where bone would hide them. Nothing detects the nerve canal or the sinus: the
+- Implants are a generic tapered shape, not any manufacturer's. They can be placed on the 3D
+  model but not dragged there, and are drawn over the bone even where bone would hide them. A
+  point placed on the panoramic lands in the middle of the jaw, one placed on the model on the
+  bone surface: both are starting points to refine on the slices.
+- In a view along an implant that has been turned, the picture may re-level a little when a tilt
+  is let go: it stays on the same plane and the same way round, redrawn for the implant's new line. Nothing detects the nerve canal or the sinus: the
   clearance line is a distance guide only.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 

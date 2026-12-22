@@ -3,7 +3,7 @@
 
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
-import { IMPLANT_COLOR, SAFETY_MM } from './implants';
+import { IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
@@ -20,7 +20,17 @@ export interface PanoHost {
   /** Where the cross-sections stand: their image columns, which is the middle one, and how far (mm) they reach above and below the crosshair. */
   sections(): { cols: number[]; middle: number; up: number; down: number } | null;
   /** Each implant's two ends (voxels) and its radius (mm). */
-  implants(): { top: Vec3; tip: Vec3; radius: number; chosen: boolean }[];
+  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean }[];
+  /**
+   * A press at an image position (column, row), on an implant's body or tip or on neither.
+   * True when it was taken: an implant is being placed there, or the one pressed is now dragged.
+   */
+  implantPress(id: number | null, part: 'body' | 'tip' | null, col: number, row: number): boolean;
+  /** The pointer has moved to this image position during such a drag; x and y are stage coordinates. */
+  implantDrag(col: number, row: number, x: number, y: number): void;
+  implantRelease(): void;
+  /** The pointer is over this image position with no button down. True while an implant is being aimed. */
+  implantHover(col: number, row: number): boolean;
 }
 
 const SLOT = 3;
@@ -31,7 +41,7 @@ const MAX_ZOOM = 30;
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
 const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>';
 
-type Mode = 'navigate' | 'pan' | 'zoom' | 'window';
+type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'implant';
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -60,6 +70,8 @@ export class PanoPane {
   private pointers = new Map<number, { x: number; y: number }>();
   private drag: { mode: Mode; x: number; y: number; ax: number; ay: number } | null = null;
   private pinch: { dist: number; mx: number; my: number } | null = null;
+  /** Where each implant was last drawn, for picking it up. */
+  private shown: { id: number; chosen: boolean; body: [number, number][]; tip: [number, number] }[] = [];
 
   constructor(grid: HTMLElement, private renderer: SliceRenderer, private host: PanoHost) {
     const e = (this.el = child('div', 'pane pano-pane', grid));
@@ -170,6 +182,30 @@ export class PanoPane {
     this.host.navigate(im.toVoxel(col, row));
   }
 
+  /** The image position (column, row) under a point of the view. */
+  private spot(x: number, y: number): [number, number] {
+    const [u, v] = this.toImage(x, y);
+    return [u / this.image!.mmPerCol, v / this.image!.mmPerRow];
+  }
+
+  /** The implant under a point of the view: the selected one's tilt handle first, then any body. */
+  private implantAt(x: number, y: number): { id: number; part: 'body' | 'tip' } | null {
+    for (const s of this.shown) if (s.chosen && Math.hypot(x - s.tip[0], y - s.tip[1]) <= 14) return { id: s.id, part: 'tip' };
+    for (const s of this.shown) {
+      let side = 0;
+      let inside = true;
+      for (let i = 0; i < s.body.length && inside; i++) {
+        const a = s.body[i];
+        const b = s.body[(i + 1) % s.body.length];
+        const turn = Math.sign((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]));
+        if (turn !== 0 && side !== 0 && turn !== side) inside = false;
+        if (turn !== 0) side = turn;
+      }
+      if (inside) return { id: s.id, part: 'body' };
+    }
+    return null;
+  }
+
   private bind(): void {
     const e = this.el;
     const onControl = (ev: Event) => !!(ev.target as HTMLElement).closest?.('.pane-tools');
@@ -192,6 +228,17 @@ export class PanoPane {
       if (ev.button === 1 || ev.shiftKey) mode = 'pan';
       else if (ev.button === 2) mode = 'window';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
+      if (mode === 'navigate') {
+        // An implant under the pointer is picked up, and the Implant tool places one here;
+        // otherwise the click moves the other views to this spot.
+        const hit = this.implantAt(x, y);
+        const [col, row] = this.spot(x, y);
+        if (this.host.implantPress(hit?.id ?? null, hit?.part ?? null, col, row)) {
+          this.drag = hit ? { mode: 'implant', x, y, ax: x, ay: y } : null;
+          ev.preventDefault();
+          return;
+        }
+      }
       this.drag = { mode, x, y, ax: x, ay: y };
       if (mode === 'navigate') this.navigate(x, y);
       ev.preventDefault();
@@ -204,6 +251,11 @@ export class PanoPane {
       if (known) {
         known.x = x;
         known.y = y;
+      }
+      if (!this.drag && !this.pinch && ev.pointerType !== 'touch') {
+        const [col, row] = this.spot(x, y);
+        const hit = onControl(ev) || this.host.implantHover(col, row) ? null : this.implantAt(x, y);
+        e.style.cursor = hit ? (hit.part === 'tip' ? TURN_CURSOR : 'move') : '';
       }
       if (this.pinch && this.pointers.size >= 2) {
         const [a, b] = [...this.pointers.values()];
@@ -225,7 +277,10 @@ export class PanoPane {
       d.x = x;
       d.y = y;
       if (d.mode === 'navigate') this.navigate(x, y);
-      else if (d.mode === 'pan') {
+      else if (d.mode === 'implant') {
+        const [col, row] = this.spot(x, y);
+        this.host.implantDrag(col, row, this.rect.x + x, this.rect.y + y);
+      } else if (d.mode === 'pan') {
         const s = this.scale();
         this.panX -= dx / s;
         this.panY -= dy / s;
@@ -243,6 +298,7 @@ export class PanoPane {
     const end = (ev: PointerEvent) => {
       this.pointers.delete(ev.pointerId);
       if (this.pointers.size < 2) this.pinch = null;
+      if (this.drag?.mode === 'implant') this.host.implantRelease();
       this.drag = null;
       this.host.tag(0, 0, null);
     };
@@ -333,6 +389,7 @@ export class PanoPane {
       });
     }
     // Implants, as their length and width laid on the image. The dashed line is the clearance.
+    this.shown = [];
     for (const im of this.host.implants()) {
       const a = im2(im.top);
       const b = im2(im.tip);
@@ -340,19 +397,26 @@ export class PanoPane {
       if (len < 2) continue;
       const ux = (b[0] - a[0]) / len;
       const uy = (b[1] - a[1]) / len;
-      const shape = (grow: number) => {
+      const outline = (grow: number): [number, number][] => {
         const r = (im.radius + grow) * this.scale();
         const g = grow * this.scale();
         const narrow = Math.min(len * 0.4, 3.5 * this.scale());
+        const end = r - im.radius * 0.28 * this.scale();
+        return [
+          [a[0] - ux * g + uy * r, a[1] - uy * g - ux * r],
+          [b[0] - ux * narrow + uy * r, b[1] - uy * narrow - ux * r],
+          [b[0] + ux * g + uy * end, b[1] + uy * g - ux * end],
+          [b[0] + ux * g - uy * end, b[1] + uy * g + ux * end],
+          [b[0] - ux * narrow - uy * r, b[1] - uy * narrow + ux * r],
+          [a[0] - ux * g - uy * r, a[1] - uy * g + ux * r],
+        ];
+      };
+      const shape = (grow: number) => {
         ctx.beginPath();
-        ctx.moveTo(a[0] - ux * g + uy * r, a[1] - uy * g - ux * r);
-        ctx.lineTo(b[0] - ux * narrow + uy * r, b[1] - uy * narrow - ux * r);
-        ctx.lineTo(b[0] + ux * g + uy * (r - im.radius * 0.28 * this.scale()), b[1] + uy * g - ux * (r - im.radius * 0.28 * this.scale()));
-        ctx.lineTo(b[0] + ux * g - uy * (r - im.radius * 0.28 * this.scale()), b[1] + uy * g + ux * (r - im.radius * 0.28 * this.scale()));
-        ctx.lineTo(b[0] - ux * narrow - uy * r, b[1] - uy * narrow + ux * r);
-        ctx.lineTo(a[0] - ux * g - uy * r, a[1] - uy * g + ux * r);
+        outline(grow).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
         ctx.closePath();
       };
+      this.shown.push({ id: im.id, chosen: im.chosen, body: outline(0), tip: b });
       shape(SAFETY_MM);
       ctx.setLineDash([5, 4]);
       ctx.strokeStyle = '#ffd43b';
@@ -367,6 +431,7 @@ export class PanoPane {
       ctx.strokeStyle = IMPLANT_COLOR;
       ctx.lineWidth = im.chosen ? 2 : 1.5;
       ctx.stroke();
+      if (im.chosen && !im.placing) Implants.drawHandle(ctx, b[0], b[1]);
     }
     // Fainter when the crosshair is well off the slab, where the mark is only approximate.
     ctx.globalAlpha = at.offMm > 15 ? 0.35 : 0.9;

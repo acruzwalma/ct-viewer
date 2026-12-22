@@ -45,6 +45,48 @@ const unit3 = (a: Vec3): Vec3 => {
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 
+/**
+ * For the line through two points of the scan: the patient's directions, the line's own
+ * direction, and the most upright plane that holds it, as its second direction and its normal.
+ * All are unit vectors in millimetres along the scan's axes.
+ */
+export function uprightPlane(vol: Volume, p: Vec3, q: Vec3): { up: Vec3; left: Vec3; back: Vec3; d: Vec3; e0: Vec3; n0: Vec3 } {
+  const sp = vol.spacing;
+  const axial = panePlanes(vol).find((pl) => pl.kind === 'axial')!;
+  // Patient directions along the scan's own axes: up, the patient's left, and backward.
+  const axis = (a: number, sign: number): Vec3 => [a === 0 ? sign : 0, a === 1 ? sign : 0, a === 2 ? sign : 0];
+  const up = axis(axial.w, axial.flipW ? 1 : -1);
+  const left = axis(axial.u, axial.flipU ? -1 : 1);
+  const back = axis(axial.v, axial.flipV ? -1 : 1);
+  const d = unit3([(q[0] - p[0]) * sp[0], (q[1] - p[1]) * sp[1], (q[2] - p[2]) * sp[2]]);
+  // Second direction in the plane before any turning: as near upright as the line allows (or
+  // front-to-back for a vertical line).
+  let e0 = mix3(up, 1, d, -dot3(up, d));
+  if (Math.hypot(...e0) < 0.05) e0 = mix3(back, 1, d, -dot3(back, d));
+  e0 = unit3(e0);
+  return { up, left, back, d, e0, n0: unit3(cross3(d, e0)) };
+}
+
+/** The two picture directions (unit, in millimetres along the scan's axes) of a cut through two points. */
+export function pointsCutAxes(vol: Volume, def: PointsCut): { eu: Vec3; ev: Vec3 } {
+  const { up, left, back, d, e0, n0 } = uprightPlane(vol, def.p, def.q);
+  // Picture axes for the unturned plane: up the screen is the patient's "up" within it, so the
+  // anatomy is the right way round and the line shows at its true tilt.
+  let ev0 = mix3(up, 1, n0, -dot3(up, n0));
+  if (Math.hypot(...ev0) < 0.05) ev0 = e0;
+  ev0 = unit3(ev0);
+  let eu0 = cross3(ev0, n0);
+  const toLeft = dot3(eu0, left);
+  if (Math.abs(toLeft) > 0.1 ? toLeft < 0 : dot3(eu0, back) < 0) eu0 = [-eu0[0], -eu0[1], -eu0[2]];
+
+  // Turning swings the second direction about the line. The picture axes keep the same
+  // relation to the line as before, so on screen the line stays exactly where it was, at the
+  // same tilt, and only what surrounds it changes.
+  const turn = (def.spin * Math.PI) / 180;
+  const e = mix3(e0, Math.cos(turn), cross3(d, e0), Math.sin(turn));
+  return { eu: mix3(d, dot3(eu0, d), e, dot3(eu0, e0)), ev: mix3(d, dot3(ev0, d), e, dot3(ev0, e0)) };
+}
+
 export interface CutHost {
   tool(): string;
   marks(): Marks;
@@ -295,38 +337,9 @@ export class CutPane {
   /** Builds the slice through two picked points: the most upright plane holding them, then turned. */
   private buildThroughPoints(vol: Volume, def: PointsCut, quick: boolean, reframe: boolean): void {
     const sp = vol.spacing;
-    const axial = panePlanes(vol).find((pl) => pl.kind === 'axial')!;
-    // Patient directions along the scan's own axes: up, the patient's left, and backward.
-    const axis = (a: number, sign: number): Vec3 => [a === 0 ? sign : 0, a === 1 ? sign : 0, a === 2 ? sign : 0];
-    const up = axis(axial.w, axial.flipW ? 1 : -1);
-    const left = axis(axial.u, axial.flipU ? -1 : 1);
-    const back = axis(axial.v, axial.flipV ? -1 : 1);
-
+    const { eu, ev } = pointsCutAxes(vol, def);
     const P: Vec3 = [def.p[0] * sp[0], def.p[1] * sp[1], def.p[2] * sp[2]];
     const Q: Vec3 = [def.q[0] * sp[0], def.q[1] * sp[1], def.q[2] * sp[2]];
-    const d = unit3([Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]]);
-    // Second direction in the plane before any turning: as near upright as the line allows (or
-    // front-to-back for a vertical line).
-    let e0 = mix3(up, 1, d, -dot3(up, d));
-    if (Math.hypot(...e0) < 0.05) e0 = mix3(back, 1, d, -dot3(back, d));
-    e0 = unit3(e0);
-    const n0 = unit3(cross3(d, e0));
-    // Picture axes for the unturned plane: up the screen is the patient's "up" within it, so the
-    // anatomy is the right way round and the line shows at its true tilt.
-    let ev0 = mix3(up, 1, n0, -dot3(up, n0));
-    if (Math.hypot(...ev0) < 0.05) ev0 = e0;
-    ev0 = unit3(ev0);
-    let eu0 = cross3(ev0, n0);
-    const toLeft = dot3(eu0, left);
-    if (Math.abs(toLeft) > 0.1 ? toLeft < 0 : dot3(eu0, back) < 0) eu0 = [-eu0[0], -eu0[1], -eu0[2]];
-
-    // Turning swings the second direction about the line. The picture axes keep the same
-    // relation to the line as before, so on screen the line stays exactly where it was, at the
-    // same tilt, and only what surrounds it changes.
-    const turn = (def.spin * Math.PI) / 180;
-    const e = mix3(e0, Math.cos(turn), cross3(d, e0), Math.sin(turn));
-    const eu = mix3(d, dot3(eu0, d), e, dot3(eu0, e0));
-    const ev = mix3(d, dot3(ev0, d), e, dot3(ev0, e0));
 
     // The picture covers everything the plane crosses inside the scan.
     let s0 = Infinity;
@@ -412,8 +425,8 @@ export class CutPane {
     }
     const at: Vec3 = [this.anchor3D[0] * sp[0] - origin[0], this.anchor3D[1] * sp[1] - origin[1], this.anchor3D[2] * sp[2] - origin[2]];
     this.anchor = [dot3(at, eu), this.rows * px - dot3(at, ev)];
-    if (def.spin !== Number(this.spinInput.value)) this.spinInput.value = String(def.spin);
-    this.spinBox.querySelector('.pane-spin-value')!.textContent = `${def.spin}°`;
+    if (Math.round(def.spin) !== Number(this.spinInput.value)) this.spinInput.value = String(Math.round(def.spin));
+    this.spinBox.querySelector('.pane-spin-value')!.textContent = `${Math.round(def.spin)}°`;
     this.host.invalidate();
   }
 

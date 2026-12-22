@@ -6,7 +6,7 @@ import {
   type Bounds, type PaneKind, type PanePlane, type Vec3, type Volume,
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
-import { CutPane, cutLength, isPoints, type CutDef, type LineCut, type PointsCut } from './cutPane';
+import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
 import { DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, ringsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
@@ -44,6 +44,8 @@ export interface Context {
   implant: boolean;
   /** True when the cut on screen is the view along an implant. */
   alongImplant: boolean;
+  /** True between the two clicks that place an implant. */
+  placing: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -211,19 +213,34 @@ export class Viewer {
       this.emitContext();
       this.invalidate();
     },
-    placed: () => this.setTool('crosshair'),
+    placed: () => {
+      this.placedAt = performance.now();
+      this.setTool('crosshair');
+    },
+    // When an implant has been moved, the views move with it, so they still show it as they did.
+    moved: (by) => {
+      const sp = this.vol!.spacing;
+      this.moveCross(this.cross.map((c, a) => c + by[a] / sp[a]) as Vec3);
+    },
+    tag: (x, y, text) => this.tagAt(x, y, text),
     menu: (implant, x, top, bottom) => this.openSizeMenu(implant, x, top, bottom),
   });
+  /** When the last implant was finished; the click that does it must not also enlarge the view. */
+  private placedAt = 0;
+  /** The plane the view along an implant showed when a drag inside it began. */
+  private frozen: { eu: Vec3; ev: Vec3 } | null = null;
+  private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3 } | null = null;
   /** The implant the cut view is looking along, if it is. */
   private alongImplant: number | null = null;
   private sizeMenu!: HTMLElement;
   private sizeFor: number | null = null;
   /** Measurements and implants together, as the views see them: one layer drawn over the picture. */
   private layer: Marks = {
-    hit: (view, x, y, reach) => this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
+    // While an implant waits for its tip, the next click anywhere is that tip, whatever lies under it.
+    hit: (view, x, y, reach) => (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
     pointerDown: (view, x, y, tool, reach) => {
       // A measurement waiting for its next point takes the click; otherwise implants come first.
-      if (!this.marks.awaiting()) {
+      if (!this.marks.awaiting() || this.implants.placing()) {
         const taken = this.implants.pointerDown(view, x, y, this.tool === 'implant', reach);
         if (taken) {
           if (this.marks.selected !== null) {
@@ -243,7 +260,7 @@ export class Viewer {
     },
     pointerMove: (view, x, y) => (this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
     pointerUp: (view) => (this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
-    hover: (view, x, y, reach) => (this.marks.awaiting() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
+    hover: (view, x, y, reach) => (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
       this.implants.draw(ctx, view);
       this.marks.draw(ctx, view);
@@ -315,6 +332,7 @@ export class Viewer {
         this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
       },
       toggleMaximise: () => {
+        if (this.justPlaced()) return;
         this.panoMax = !this.panoMax;
         this.sectionsMax = false;
         this.maximised = null;
@@ -322,6 +340,43 @@ export class Viewer {
       },
       sections: () => this.sectionPane.marks(),
       implants: () => this.implantEnds(),
+      implantPress: (id, part, col, row) => {
+        if (id === null || part === null || this.implants.placing()) {
+          if (this.tool !== 'implant' && !this.implants.placing()) return false;
+          // Placing on the panoramic puts the point in the middle of the jaw there, and the
+          // first click brings the other views to it for the fine work.
+          const at = this.panoPlace(col, row, 0);
+          if (this.implants.point(at, null)) this.moveCross(this.voxelOf(at));
+          return true;
+        }
+        const im = this.implants.begin(id, part);
+        if (!im) return false;
+        const from = part === 'tip' ? tipOf(im) : im.top;
+        this.panoDrag = { part, start: [col, row], spot: this.panoSpot(from), from: [...from] };
+        return true;
+      },
+      implantDrag: (col, row, x, y) => {
+        const d = this.panoDrag;
+        if (!d) return;
+        // It moves as far as the pointer has, along the jaw and up or down, keeping its place
+        // between cheek and tongue.
+        const here = this.panoPlace(d.spot.col + col - d.start[0], d.spot.row + row - d.start[1], d.spot.aside);
+        const was = this.panoPlace(d.spot.col, d.spot.row, d.spot.aside);
+        const to = d.from.map((v, a) => v + here[a] - was[a]) as Vec3;
+        if (d.part === 'body') this.implants.slideTo(to);
+        else this.implants.turnTo(to);
+        const im = this.implants.selected === null ? undefined : this.implants.get(this.implants.selected);
+        this.tagAt(x, y, d.part === 'body' || !im ? 'Move' : `Tilt ${this.implants.tilt(im).toFixed(0)}°`);
+      },
+      implantRelease: () => {
+        this.panoDrag = null;
+        this.implants.pointerUp();
+      },
+      implantHover: (col, row) => {
+        if (!this.implants.placing()) return false;
+        this.implants.aim(this.panoPlace(col, row, 0));
+        return true;
+      },
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
     });
     this.cutPane = new CutPane(this.grid, this.renderer, {
@@ -360,19 +415,14 @@ export class Viewer {
       window: () => [this.center, this.width],
       setWindow: (c, w) => this.setWindow(c, w),
       toggleMaximise: () => {
+        if (this.justPlaced()) return;
         this.cutMax = !this.cutMax;
         this.maximised = null;
         this.applyLayout();
       },
       close: () => this.closeCut(),
     });
-    const tagAt = (x: number, y: number, text: string | null) => {
-      this.tag.hidden = text === null;
-      if (text === null) return;
-      this.tag.textContent = text;
-      this.tag.style.left = `${clamp(x + 16, 4, this.stage.clientWidth - 130)}px`;
-      this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
-    };
+    const tagAt = (x: number, y: number, text: string | null) => this.tagAt(x, y, text);
     const lead = (voxel: Vec3) => {
       this.sectionsLead = true;
       this.moveCross(voxel.map(Math.floor) as Vec3);
@@ -394,6 +444,7 @@ export class Viewer {
       setWindow: (c, w) => this.setWindow(c, w),
       showLines: () => this.showCross,
       toggleMaximise: () => {
+        if (this.justPlaced()) return;
         this.sectionsMax = !this.sectionsMax;
         this.panoMax = false;
         this.maximised = null;
@@ -410,8 +461,13 @@ export class Viewer {
       navigateMm: (mm) => {
         const voxel = mm.map((v, a) => v / this.vol!.spacing[a]) as Vec3;
         if (this.tool === 'cut') this.pickCutPoint(voxel);
-        else this.moveCross(voxel.map(Math.floor) as Vec3);
+        else if (this.tool === 'implant' || this.implants.placing()) {
+          // On the model the point lands on the bone surface that was clicked.
+          if (this.implants.point(mm, null)) this.moveCross(this.voxelOf(mm));
+        } else this.moveCross(voxel.map(Math.floor) as Vec3);
       },
+      aimMm: (mm) => this.implants.aim(mm),
+      aiming: () => this.implants.placing(),
       cutMarks: () => {
         const def = this.cutPane.def;
         const sp = this.vol!.spacing;
@@ -429,6 +485,7 @@ export class Viewer {
         this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
       },
       toggleMaximise: () => {
+        if (this.justPlaced()) return;
         this.threeMax = !this.threeMax;
         this.maximised = null;
         this.applyLayout();
@@ -523,7 +580,10 @@ export class Viewer {
   }
 
   setTool(tool: Tool): void {
-    if (tool !== this.tool) this.marks.cancel();
+    if (tool !== this.tool) {
+      this.marks.cancel();
+      this.implants.cancel();
+    }
     this.tool = tool;
     this.grid.dataset.tool = tool;
     this.events.onTool(tool);
@@ -621,6 +681,7 @@ export class Viewer {
       cutThroughPoints: this.cutOn && isPoints(this.cutPane.def),
       implant: this.implants.selected !== null,
       alongImplant: this.cutOn && this.alongImplant !== null,
+      placing: this.implants.placing(),
     };
     const key = JSON.stringify(context);
     if (key === this.lastContext) return;
@@ -656,8 +717,7 @@ export class Viewer {
         if (ev.button !== 0 || (ev.target as HTMLElement).closest('.pane-tools, .pane-views')) return;
         const measuring = !!MEASURE_TOOLS[this.tool];
         if (this.tool === 'cut' && over === 'pano') this.note(el, 'Pick the two ends on a slice view or on the 3D model.');
-        else if (this.tool === 'implant' && over === 'pano') this.note(el, 'Place the implant on a cross-section below, or on a slice view. It will show here too.');
-        else if (this.tool === 'implant' && over === 'three') this.note(el, 'Place the implant on a slice view or a cross-section. The model shows where it is.');
+
         else if (measuring && over === 'pano') {
           this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the cross-sections below to this spot: measure on those.');
         } else if (measuring && over === 'three') {
@@ -765,6 +825,8 @@ export class Viewer {
   cancelMeasurement(): void {
     this.marks.cancel();
     this.closeSizeMenu();
+    // An implant whose tip has not been clicked yet is dropped; the tool stays for another go.
+    if (this.implants.cancel()) return;
     if (this.implants.selected !== null) {
       this.implants.selected = null;
       this.events.onMeasurements(this.listed());
@@ -877,12 +939,76 @@ export class Viewer {
     return dir;
   }
 
+  /** The voxel that holds a place in the scan given in millimetres. */
+  private voxelOf(mm: Vec3): Vec3 {
+    const { spacing, dims } = this.vol!;
+    return mm.map((v, a) => clamp(Math.floor(v / spacing[a]), 0, dims[a] - 1)) as Vec3;
+  }
+
   /** Each implant's two ends as voxels, for the panoramic. */
-  private implantEnds(): { top: Vec3; tip: Vec3; radius: number; chosen: boolean }[] {
-    const sp = this.vol?.spacing;
-    if (!sp) return [];
-    const voxel = (mm: Vec3) => mm.map((v, a) => clamp(Math.floor(v / sp[a]), 0, this.vol!.dims[a] - 1)) as Vec3;
-    return this.implants.items.map((im) => ({ top: voxel(im.top), tip: voxel(tipOf(im)), radius: im.diameter / 2, chosen: im.id === this.implants.selected }));
+  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; chosen: boolean; placing: boolean }[] {
+    if (!this.vol) return [];
+    return this.implants.items.map((im) => ({
+      id: im.id, top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
+      chosen: im.id === this.implants.selected, placing: this.implants.placing() && im.id === this.implants.selected,
+    }));
+  }
+
+  /** How the panoramic's rows count through the axial slices at a column: the slice of row 0, and the step per row. */
+  private panoRows(col: number): [number, number] {
+    const w = this.panes[0].plane!.w;
+    const first = this.pano!.toVoxel(col, 0)[w];
+    return [first, this.pano!.toVoxel(col, 1)[w] - first || -1];
+  }
+
+  /**
+   * A position on the panoramic image as a place in the scan (mm): in the middle of the jaw
+   * there, or `aside` millimetres from the middle towards the cheek.
+   */
+  private panoPlace(col: number, row: number, aside: number): Vec3 {
+    const pano = this.pano!;
+    const { spacing: sp, dims } = this.vol!;
+    const { u, v, w } = this.panes[0].plane!;
+    const c = clamp(col, 0.5, pano.width - 0.5);
+    const [first, step] = this.panoRows(c);
+    // Continuous slice position, counted between slice centres.
+    const slice = clamp(first + step * (row - 0.5), 0, dims[w] - 1);
+    const line = pano.section(c - 0.5);
+    const low = Math.floor(slice);
+    const middle = line.offset(low) + (line.offset(Math.min(dims[w] - 1, low + 1)) - line.offset(low)) * (slice - low);
+    const out: Vec3 = [0, 0, 0];
+    out[u] = line.at[0] * sp[u] + (middle + aside) * line.out[0];
+    out[v] = line.at[1] * sp[v] + (middle + aside) * line.out[1];
+    out[w] = (slice + 0.5) * sp[w];
+    return out;
+  }
+
+  /** The reverse: where a place in the scan falls on the panoramic, and how far to the cheek side of the jaw's middle. */
+  private panoSpot(mm: Vec3): { col: number; row: number; aside: number } {
+    const pano = this.pano!;
+    const { spacing: sp, dims } = this.vol!;
+    const { u, v, w } = this.panes[0].plane!;
+    const col = pano.fromVoxel(this.voxelOf(mm)).col;
+    const [first, step] = this.panoRows(col);
+    const slice = clamp(mm[w] / sp[w] - 0.5, 0, dims[w] - 1);
+    const line = pano.section(col - 0.5);
+    const low = Math.floor(slice);
+    const middle = line.offset(low) + (line.offset(Math.min(dims[w] - 1, low + 1)) - line.offset(low)) * (slice - low);
+    const across = (mm[u] - line.at[0] * sp[u]) * line.out[0] + (mm[v] - line.at[1] * sp[v]) * line.out[1];
+    return { col, row: (slice - first) / step + 0.5, aside: across - middle };
+  }
+
+  /** True just after the click that finished an implant, which may be the second half of a double-click. */
+  private justPlaced(): boolean {
+    return performance.now() - this.placedAt < 700;
+  }
+
+  private tagAt(x: number, y: number, text: string | null): void {
+    this.tag.hidden = text === null;
+    if (text === null) return;
+    this.tag.textContent = text;
+    this.tag.style.left = `${clamp(x + 16, 4, this.stage.clientWidth - 130)}px`;
+    this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
   }
 
   private implantCut(im: Implant, spin: number): PointsCut {
@@ -911,10 +1037,49 @@ export class Viewer {
     const im = this.implants.get(this.alongImplant);
     const def = this.cutPane.def;
     if (!im || !isPoints(def)) {
+      this.frozen = null;
       this.closeCut();
       return;
     }
-    this.setCut(this.implantCut(im, def.spin), moving);
+    const frame = this.cutPane.view()?.frame;
+    if (moving && frame && this.implants.draggedIn() === frame.key) {
+      // Dragged within this very view, the implant stays in the plane the picture shows, so the
+      // picture is left alone: nothing to rebuild, and so nothing to wait for.
+      if (!this.frozen) {
+        const sp = this.vol!.spacing;
+        const mm = (e: Vec3): Vec3 => [e[0] * sp[0], e[1] * sp[1], e[2] * sp[2]];
+        this.frozen = { eu: mm(frame.eu), ev: mm(frame.ev) };
+      }
+      return;
+    }
+    let next = this.implantCut(im, def.spin);
+    if (this.frozen) {
+      // Let go: the view is rebuilt once, on the same plane, which for the implant's new line
+      // means a new amount of turn.
+      next = { ...next, spin: this.turnFor(next, this.frozen.eu, this.frozen.ev) };
+      this.frozen = null;
+    }
+    const same = next.spin === def.spin && next.p.every((c, a) => c === def.p[a]) && next.q.every((c, a) => c === def.q[a]);
+    if (!same) this.setCut(next, moving);
+  }
+
+  /**
+   * The turn (degrees) that shows a cut through a new line on the plane a picture already has,
+   * given that picture's two directions, and the same way round.
+   */
+  private turnFor(cut: PointsCut, eu: Vec3, ev: Vec3): number {
+    const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const normal: Vec3 = [eu[1] * ev[2] - eu[2] * ev[1], eu[2] * ev[0] - eu[0] * ev[2], eu[0] * ev[1] - eu[1] * ev[0]];
+    // A cut turned by s has the normal n0 cos s - e0 sin s, so two turns half a circle apart
+    // give this plane. One shows it as it is on screen now; the other shows its mirror image.
+    const { e0, n0 } = uprightPlane(this.vol!, cut.p, cut.q);
+    const first = (Math.atan2(-dot(normal, e0), dot(normal, n0)) * 180) / Math.PI;
+    const likeness = (spin: number) => {
+      const axes = pointsCutAxes(this.vol!, { ...cut, spin });
+      return dot(axes.eu, eu) + dot(axes.ev, ev);
+    };
+    const second = first > 0 ? first - 180 : first + 180;
+    return likeness(first) >= likeness(second) ? first : second;
   }
 
   /** The cut view goes back to being an ordinary cut. */
@@ -1827,7 +1992,7 @@ export class Viewer {
     );
 
     e.addEventListener('dblclick', (ev) => {
-      if (!this.vol || this.onControl(ev)) return;
+      if (!this.vol || this.onControl(ev) || this.justPlaced()) return;
       this.setActive(p);
       this.enlarge(p);
     });
