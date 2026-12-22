@@ -174,6 +174,8 @@ export class Viewer {
   private linkZoom = true;
   private frameQueued = false;
   private loadRedraw: number | null = null;
+  /** True while the loading ring covers the scan, when drawing it would be wasted work. */
+  private covered = false;
   private pointers = new Map<number, { x: number; y: number }>();
   private drag: Drag | null = null;
   private pinch: { pane: Pane; dist: number; mx: number; my: number } | null = null;
@@ -658,11 +660,21 @@ export class Viewer {
   }
 
   /** Call while loading, as each slice of the volume (index along k) arrives. */
+  /** The loading ring has come down over the scan, or lifted: lifted, everything is drawn afresh. */
+  setCovered(on: boolean): void {
+    this.covered = on;
+    if (on) return;
+    for (const p of this.panes) p.dirty = true;
+    this.invalidate();
+  }
+
   sliceLoaded(k: number): void {
     for (const p of this.panes) {
       if (!p.plane) continue;
       if (p.plane.w !== 2 || this.cross[2] === k) p.dirty = true;
     }
+    // While the loading ring covers the scan there is nothing to see: the slices are only noted.
+    if (this.covered) return;
     // Slices arrive far faster than the screen needs to show them, and every redraw takes time
     // away from reading the next ones. A few redraws a second is enough to watch the scan fill in.
     if (this.loadRedraw === null) {

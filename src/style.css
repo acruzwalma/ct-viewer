@@ -1816,3 +1816,30 @@ kbd {
 .rail-btn.nothing {
   opacity: 0.55;
 }
+
+/* The loading ring before there is anything to count: a quarter of it, turning. */
+.empty-load.waiting .ring svg {
+  animation: ring-turn 0.9s linear infinite;
+}
+
+.empty-load.waiting .ring-fill {
+  stroke-dasharray: 82 245 !important;
+  stroke-dashoffset: 0 !important;
+  transition: none;
+}
+
+.empty-load.waiting .ring-percent {
+  visibility: hidden;
+}
+
+@keyframes ring-turn {
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .empty-load.waiting .ring svg {
+    animation: none;
+  }
+}

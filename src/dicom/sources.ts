@@ -29,9 +29,13 @@ function wanted(name: string, size: number): boolean {
 
 async function expand(files: File[]): Promise<FileSource[]> {
   const out: FileSource[] = [];
-  for (const file of files) {
+  // Whether a file with no telling name is a zip takes a look at its first bytes: all of those
+  // looks are started together, not one after another.
+  const zipped = await Promise.all(files.map((file) => (/\.zip$/i.test(file.name) ? true : file.size > 4096 && !/\.dcm$/i.test(file.name) ? isZip(file) : false)));
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
     const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-    if (/\.zip$/i.test(file.name) || (file.size > 4096 && !/\.dcm$/i.test(file.name) && (await isZip(file)))) {
+    if (zipped[i]) {
       for (const e of await listZip(file)) {
         if (wanted(e.name, e.size)) {
           out.push({ name: e.name, blob: file, size: e.size, zip: { method: e.method, compSize: e.compSize, headerOffset: e.headerOffset } });

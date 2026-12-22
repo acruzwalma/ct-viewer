@@ -113,7 +113,8 @@ export class Nerve {
   private confirmed = false;
   /** The user is drawing a canal the viewer did not find. */
   private drawing = false;
-  private worker: Worker | null = null;
+  /** One worker for each side, so that the two are traced at the same time. */
+  private workers: Worker[] = [];
   private sides: Side[] = [];
   private volume: Volume | null = null;
   private factor: Vec3 = [1, 1, 1];
@@ -143,8 +144,8 @@ export class Nerve {
   stop(): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    this.worker?.terminate();
-    this.worker = null;
+    for (const w of this.workers) w.terminate();
+    this.workers = [];
     this.sides = [];
     this.volume = null;
     this.held = null;
@@ -163,11 +164,13 @@ export class Nerve {
     if (!sides.length) return;
     this.sides = sides;
     this.busy = true;
-    const worker = (this.worker = new NerveWorker());
-    worker.onmessage = (e: MessageEvent<NerveTrace>) => {
-      if (worker !== this.worker) return;
-      this.took(e.data);
-    };
+    const workers = (this.workers = sides.map(() => new NerveWorker()));
+    for (const worker of workers) {
+      worker.onmessage = (e: MessageEvent<NerveTrace>) => {
+        if (workers !== this.workers) return;
+        this.took(e.data);
+      };
+    }
     // The block of each side is filled a few steps at a time, between other work, then handed over.
     let side = 0;
     let step = 0;
@@ -180,7 +183,7 @@ export class Nerve {
       while (step < s.ns && performance.now() < until) this.fill(s, step++, values, jaw, inLowerJaw);
       if (step >= s.ns) {
         const block: NerveBlock = { type: 'block', side, ns: s.ns, nh: s.nh, nd: s.nd, step: STEP, values, jaw, bone, from: ALONG[0], cheek: s.cheek, floor: HEIGHT[0], anchors: [] };
-        worker.postMessage(block, [values.buffer, jaw.buffer]);
+        workers[side].postMessage(block, [values.buffer, jaw.buffer]);
         side++;
         step = 0;
         if (side >= sides.length) return;
@@ -371,12 +374,21 @@ export class Nerve {
     const data = vol.data;
     const g = this.factor;
     let l = s * side.nh * side.nd;
+    const last = side.nd - 1;
     for (let h = 0; h < side.nh; h++) {
+      // Across the jaw the samples lie on a straight line: its two ends are worked out, and the rest lie evenly between.
+      const a = this.place(side, s, h, 0);
+      const b = this.place(side, s, h, last);
+      const dx = (b[0] - a[0]) / last;
+      const dy = (b[1] - a[1]) / last;
+      const dz = (b[2] - a[2]) / last;
       for (let d = 0; d < side.nd; d++, l++) {
-        const p = this.place(side, s, h, d);
-        const x = Math.min(ni - 1.001, Math.max(0, p[0]));
-        const y = Math.min(nj - 1.001, Math.max(0, p[1]));
-        const z = Math.min(nk - 1.001, Math.max(0, p[2]));
+        const p0 = a[0] + dx * d;
+        const p1 = a[1] + dy * d;
+        const p2 = a[2] + dz * d;
+        const x = Math.min(ni - 1.001, Math.max(0, p0));
+        const y = Math.min(nj - 1.001, Math.max(0, p1));
+        const z = Math.min(nk - 1.001, Math.max(0, p2));
         const i = Math.floor(x);
         const j = Math.floor(y);
         const k = Math.floor(z);
@@ -388,7 +400,7 @@ export class Nerve {
         const o2 = o + ni * nj;
         const over = (data[o2] * (1 - fx) + data[o2 + 1] * fx) * (1 - fy) + (data[o2 + ni] * (1 - fx) + data[o2 + ni + 1] * fx) * fy;
         values[l] = below * (1 - fz) + over * fz;
-        jaw[l] = inLowerJaw(Math.round((p[0] - (g[0] - 1) / 2) / g[0]), Math.round((p[1] - (g[1] - 1) / 2) / g[1]), Math.round((p[2] - (g[2] - 1) / 2) / g[2])) ? 1 : 0;
+        jaw[l] = inLowerJaw(Math.round((p0 - (g[0] - 1) / 2) / g[0]), Math.round((p1 - (g[1] - 1) / 2) / g[1]), Math.round((p2 - (g[2] - 1) / 2) / g[2])) ? 1 : 0;
       }
     }
   }
@@ -443,14 +455,15 @@ export class Nerve {
   /** Asks for a side's line again, through the user's points. One at a time: a change made meanwhile is sent when the answer is back. */
   private retrace(index: number): void {
     const side = this.sides[index];
-    if (!side || !this.worker) return;
+    const worker = this.workers[index];
+    if (!side || !worker) return;
     if (side.waiting) {
       side.stale = true;
       return;
     }
     side.waiting = true;
     const message: NerveRetrace = { type: 'retrace', side: index, anchors: side.anchors.slice() };
-    this.worker.postMessage(message);
+    worker.postMessage(message);
   }
 
   /** The Nerve tool was taken up or put down. Taking it up shows the canals and makes them changeable, and so no longer confirmed. */

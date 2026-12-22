@@ -175,6 +175,12 @@ try {
   notify(e instanceof Error ? e.message : String(e), 'error');
 }
 
+// The workers that read scans are started now, while the home screen sits idle, so that the first
+// scan does not have to wait for them.
+window.setTimeout(() => {
+  pool ??= new WorkerPool();
+}, 150);
+
 // ---- the tip line -----------------------------------------------------------------------
 
 const TOOL_TIPS: Record<Tool, string> = {
@@ -274,6 +280,8 @@ function setProgress(text: string | null, fraction = 0): void {
   empty.hidden = !progressShown && volume !== null;
   if (text === null) return;
   const done = Math.min(1, Math.max(0, fraction));
+  // Until there is something to count, the ring turns, so that it is plain at once that the scan was taken.
+  emptyLoad.classList.toggle('waiting', done === 0);
   ringText.textContent = text;
   ringPercent.textContent = `${Math.round(done * 100)}%`;
   ringFill.style.strokeDasharray = String(RING);
@@ -293,23 +301,35 @@ function fail(e: unknown, token: number): void {
   if (e instanceof Cancelled || token !== loadToken) return;
   setLoading(false);
   pool?.cancelQueued();
+  viewer?.setCovered(false);
   setProgress(null);
   notify(e instanceof Error ? e.message : String(e), 'error');
 }
 
 // ---- opening a scan ---------------------------------------------------------------------
 
-async function open(pending: Promise<FileSource[]>): Promise<void> {
+/**
+ * Opens what the user picked or dropped. The loading ring is put up and given the chance to be
+ * drawn before any file is looked at, so the response to the pick is immediate: `pending` is
+ * either the sources already being gathered (a drop, which has to start at once) or a function
+ * that starts gathering them.
+ */
+async function open(pending: Promise<FileSource[]> | (() => Promise<FileSource[]>)): Promise<void> {
   if (!viewer) return;
   const token = ++loadToken;
-  pool ??= new WorkerPool();
-  pool.cancelQueued();
+  // The ring first, before anything that takes time.
   notices.replaceChildren();
   setProgress('Reading files…');
   setLoading(true);
+  pool ??= new WorkerPool();
+  pool.cancelQueued();
   try {
     const t0 = performance.now();
-    const sources = await pending;
+    if (typeof pending === 'function') {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => window.setTimeout(resolve, 0)));
+      if (token !== loadToken) return;
+    }
+    const sources = await (typeof pending === 'function' ? pending() : pending);
     if (token !== loadToken) return;
     if (sources.length === 0) throw new Error('No DICOM files were found in what you opened.');
 
@@ -359,6 +379,7 @@ async function show(series: Series, token: number): Promise<void> {
   presets = buildPresets(fileWindow);
   fillPresets();
 
+  viewer.setCovered(true);
   viewer.setVolume(loaded.volume, [presets[0].center, presets[0].width]);
   showTip();
   updateInfo();
@@ -369,6 +390,7 @@ async function show(series: Series, token: number): Promise<void> {
   if (token !== loadToken) return;
   timings.loadMs = Math.round(performance.now() - t0);
   // Every slice is in: the loading ring gives way to the scan.
+  viewer.setCovered(false);
   setProgress(null);
   controls.hidden = rail.hidden = $('views').hidden = false;
   document.querySelector<HTMLElement>('[data-act="close"]')!.hidden = false;
@@ -778,7 +800,7 @@ async function chooseFolder(): Promise<void> {
     try {
       const handle = await pickFolderHandle();
       keep(handle);
-      void open(filesFromHandle(handle).then(sourcesFromFiles));
+      void open(() => filesFromHandle(handle).then(sourcesFromFiles));
       return;
     } catch (e) {
       if ((e as DOMException).name === 'AbortError') return;
@@ -793,7 +815,7 @@ async function reopen(): Promise<void> {
   if (!handle) return;
   try {
     if (!(await allowRead(handle))) return;
-    await open(filesFromHandle(handle).then(sourcesFromFiles));
+    await open(() => filesFromHandle(handle).then(sourcesFromFiles));
   } catch {
     notify('The last scan could not be found. It may have been moved or deleted.');
     void forgetScan();
@@ -825,7 +847,10 @@ for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.menu [
 for (const input of [pickFolder, pickFiles]) {
   input.addEventListener('change', () => {
     if (input.files?.length) openHandle = null;
-    if (input.files?.length) void open(sourcesFromFiles(Array.from(input.files)));
+    if (input.files?.length) {
+      const files = Array.from(input.files);
+      void open(() => sourcesFromFiles(files));
+    }
     input.value = '';
   });
 }
