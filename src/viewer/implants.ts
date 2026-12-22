@@ -7,6 +7,8 @@ import type { PaneView } from './measure';
 
 /** Positions and directions are in millimetres along the scan's own axes (voxel index times spacing). */
 export interface Implant {
+  /** The user's own label for it (a tooth number, say). Without one it goes by its number. */
+  name?: string;
   id: number;
   /** The middle of the top (the platform). */
   top: Vec3;
@@ -75,9 +77,10 @@ const HANDLE = 9;
 /** The pointer over the tilt handle: a turning arrow. */
 export const TURN_CURSOR =
   `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-12 -12 24 24"><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#000" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/><path d="M-6 3a7 7 0 1 1 3.5 4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M-8.5 9.5 -1.5 8 -6 2.5z" fill="#fff"/></svg>')}") 12 12, grab`;
-const FONT = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+/** The label drawn on an implant. */
+const NAME_FONT = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 
-type Part = 'body' | 'tip' | 'turn' | 'menu' | 'delete' | 'abutment';
+type Part = 'body' | 'tip' | 'turn' | 'menu';
 
 export interface ImplantHost {
   spacing(): Vec3 | null;
@@ -260,21 +263,22 @@ export class Implants {
     slip: [number, number];
     /** False until the pointer has moved far enough to mean a drag and not just a click. */
     moving: boolean;
+    /** Where to open the implant's menu if this turns out to be a click on its label, not a drag. */
+    menuAt?: { x: number; top: number; bottom: number } | null;
   } | null = null;
   /** Earlier states of the implants, newest last, for undoing the last change. */
   private history: string[] = [];
   /** The view to put the selected implant's label in when the one it was in has gone from the screen. */
-  private spare: { key: string; along: boolean } | null = null;
-  private labelled = false;
   private worked = new Map<number, { key: string; now: AbutmentNow | null }>();
   /** A new implant whose top has been clicked and whose tip still follows the pointer. */
   private pending: { im: Implant; upright: Vec3 } | null = null;
   /** The view an implant was last touched in; its label is shown there and arrow keys move it in that plane. */
   focus: string | null = null;
+  /** Whether the view the selected implant is worked in has drawn it this frame, and another view that has. */
+  private homed = false;
+  private spare: { key: string; along: boolean } | null = null;
   /** Where the selected implant's label was last drawn, by view. */
   private labels = new Map<string, { x: number; y: number; w: number; h: number }>();
-  /** The "+ Abutment" chip under the label of a selected implant that has none, by view. */
-  private adds = new Map<string, { x: number; y: number; w: number; h: number }>();
 
   constructor(private host: ImplantHost) {}
 
@@ -285,6 +289,19 @@ export class Implants {
   /** True while an implant is being dragged. */
   active(): boolean {
     return this.grab !== null;
+  }
+
+  /**
+   * Call once every view has been drawn. The selected implant is worked in one view (the arrow
+   * keys nudge it there); if that view is no longer on screen, another that shows the implant
+   * takes over, by preference one that runs along it. Returns true when it changed.
+   */
+  settle(): boolean {
+    const move = this.selected !== null && !this.homed && this.spare !== null && this.spare.key !== this.focus;
+    if (move) this.focus = this.spare!.key;
+    this.homed = false;
+    this.spare = null;
+    return move;
   }
 
   /** Keeps the implants as they are now, so the change about to be made can be undone. */
@@ -306,19 +323,6 @@ export class Implants {
     this.host.tag(0, 0, null);
     this.host.changed(false);
     return true;
-  }
-
-  /**
-   * Call once every view has been drawn. The selected implant's label lives in one view; if that
-   * view is no longer on screen the label moves to another that shows the implant, by preference
-   * one that runs along it. Returns true when the views need drawing again for that.
-   */
-  settle(): boolean {
-    const move = this.selected !== null && !this.labelled && this.spare !== null && this.spare.key !== this.focus;
-    if (move) this.focus = this.spare!.key;
-    this.labelled = false;
-    this.spare = null;
-    return move;
   }
 
   /** True between the two clicks that place an implant. */
@@ -392,7 +396,7 @@ export class Implants {
         ? `${now.miss.toFixed(1)} mm from mid-teeth`
         : now.aim === 'upright'
           ? `${now.off.toFixed(0)}° off upright`
-          : `${now.off.toFixed(0)}° off No. ${now.aim}`;
+          : `${now.off.toFixed(0)}° off ${typeof now.aim === 'number' && this.get(now.aim) ? Implants.nameOf(this.get(now.aim)!) : 'No. ' + now.aim}`;
     return [`${now.angle}° abutment`, fit];
   }
 
@@ -692,10 +696,8 @@ export class Implants {
     const chosen = this.selected === null ? undefined : this.get(this.selected);
     const label = this.labels.get(view.frame.key);
     if (chosen && label && x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
-      return { im: chosen, part: x >= label.x + label.w - 22 ? 'delete' : 'menu' };
+      return { im: chosen, part: 'menu' };
     }
-    const more = this.adds.get(view.frame.key);
-    if (chosen && more && x >= more.x && x <= more.x + more.w && y >= more.y && y <= more.y + more.h) return { im: chosen, part: 'abutment' };
     // The selected one first, then the most recently placed.
     const order = [...this.items].reverse().sort((a, b) => Number(b.id === this.selected) - Number(a.id === this.selected));
     for (const im of order) {
@@ -723,22 +725,6 @@ export class Implants {
       return 'done';
     }
     const h = this.hit(view, x, y, reach);
-    if (h?.part === 'delete') {
-      this.remove(h.im.id);
-      return 'done';
-    }
-    if (h?.part === 'abutment') {
-      // One click gives it the standard abutment that fits best, and opens the menu to change it.
-      this.setAbutment(h.im.id, { angle: null });
-      const label = this.labels.get(view.frame.key);
-      if (label) this.host.menu(h.im, (view.left ?? 0) + label.x, (view.top ?? 0) + label.y, (view.top ?? 0) + label.y + label.h);
-      return 'done';
-    }
-    if (h?.part === 'menu') {
-      const label = this.labels.get(view.frame.key)!;
-      this.host.menu(h.im, (view.left ?? 0) + label.x, (view.top ?? 0) + label.y, (view.top ?? 0) + label.y + label.h);
-      return 'done';
-    }
     if (h) {
       this.selected = h.im.id;
       this.focus = view.frame.key;
@@ -746,9 +732,13 @@ export class Implants {
       const here = view.toPlane(x, y);
       // A handle is held wherever on it the press landed: it must not jump to sit under the pointer.
       const held = at ? view.toPlane(at.x, at.y) : here;
+      // A press on the selected implant's label drags it like the rest of its body; let go without
+      // moving, it opens the implant's menu beside the label.
+      const label = h.part === 'menu' ? this.labels.get(view.frame.key) : undefined;
       this.grab = {
-        im: h.im, part: h.part as 'body' | 'tip' | 'turn', last: here, off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key,
+        im: h.im, part: h.part === 'menu' ? 'body' : h.part, last: here, off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key,
         press: [x, y], slip: [here[0] - held[0], here[1] - held[1]], moving: false,
+        menuAt: label ? { x: (view.left ?? 0) + label.x + label.w + 14, top: (view.top ?? 0) + label.y - 30, bottom: (view.top ?? 0) + label.y + label.h + 30 } : null,
       };
       this.host.changed(false);
       return 'drag';
@@ -809,6 +799,7 @@ export class Implants {
     this.host.changed(false);
     const by = add(g.im.top, g.from, -1);
     if (Math.hypot(...by) > 0) this.host.moved(by);
+    if (!g.moving && g.menuAt) this.host.menu(g.im, g.menuAt.x, g.menuAt.top, g.menuAt.bottom);
   }
 
   /** The cursor to show over an implant, or null when the pointer is not on one. */
@@ -860,8 +851,28 @@ export class Implants {
     this.focus = null;
     this.history = [];
     this.labels.clear();
-    this.adds.clear();
     this.worked.clear();
+  }
+
+  /** What an implant is called: the user's label, or "No. 3". */
+  static nameOf(im: Implant): string {
+    return im.name?.trim() || `No. ${im.id}`;
+  }
+
+  /** The few characters drawn on the implant itself: the start of the user's label, or its number. */
+  static shortName(im: Implant): string {
+    return (im.name?.trim() || String(im.id)).slice(0, 3).trim();
+  }
+
+  /** Gives an implant a label of the user's own; an empty one puts it back to its number. */
+  rename(id: number, name: string): void {
+    const im = this.get(id);
+    const next = name.trim().slice(0, 24);
+    if (!im || (im.name ?? '') === next) return;
+    this.remember();
+    if (next) im.name = next;
+    else delete im.name;
+    this.host.changed(false);
   }
 
   static sizeText(im: Implant): string {
@@ -936,7 +947,6 @@ export class Implants {
   /** Draws where this view's plane cuts each implant. The context is already translated and clipped to the view. */
   draw(ctx: CanvasRenderingContext2D, view: PaneView): void {
     this.labels.delete(view.frame.key);
-    this.adds.delete(view.frame.key);
     const pl = this.plane(view);
     if (!pl || this.items.length === 0) return;
     for (const im of this.items) {
@@ -971,99 +981,33 @@ export class Implants {
       }
       // The abutment goes on after the implant, so it sits on the implant's top edge with no seam.
       this.drawAbutment(ctx, view, pl, im, chosen);
-      if (!body.length || !chosen) continue;
-
+      if (!body.length) continue;
       const placing = this.pending?.im === im;
-      const tip = placing ? null : this.tipHandle(view, pl, im);
-      if (tip) Implants.drawHandle(ctx, tip.x, tip.y);
-      if (view.frame.key !== this.focus) {
-        // Not where its label lives, but a place the label could move to if that view has gone.
+      // Its short label, on the implant itself, in the middle of what this view cuts of it: nothing
+      // beside it to cover the bone.
+      const cx = body.reduce((sum, q) => sum + q[0], 0) / body.length;
+      const cy = body.reduce((sum, q) => sum + q[1], 0) / body.length;
+      const word = Implants.shortName(im);
+      ctx.font = NAME_FONT;
+      const ww = ctx.measureText(word).width;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(40, 8, 26, 0.9)';
+      ctx.strokeText(word, cx, cy + 0.5);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(word, cx, cy + 0.5);
+      // The selected one's label is where a click opens its menu.
+      if (chosen && !placing) this.labels.set(view.frame.key, { x: cx - ww / 2 - 5, y: cy - 9, w: ww + 10, h: 18 });
+      if (!chosen) continue;
+      if (view.frame.key === this.focus) this.homed = true;
+      else {
         const along = Math.abs(dot(im.dir, pl.n)) < 0.5;
         if (!this.spare || (along && !this.spare.along)) this.spare = { key: view.frame.key, along };
-        continue;
       }
-      this.labelled = true;
-      // Its size, which opens the size menu, and a cross to remove it: beside its topmost point.
-      const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
-      const low = body.reduce((best, p) => (p[1] > best[1] ? p : best));
-      const right = Math.max(...body.map((p) => p[0]));
-      const text = Implants.sizeText(im);
-      const fit = this.abutmentLines(im);
-      ctx.font = FONT;
-      // While it is still being placed the label only says the size.
-      const w = ctx.measureText(text).width + 12 + (placing ? 0 : 16 + 22);
-      const h = 22;
-      // The label and the abutment's lines under it stay clear of the abutment and its path: on
-      // the other side of the implant from where the path leads.
-      const block = h + (fit ? 39 : placing ? 0 : 25);
-      const now = this.abutment(im);
-      const upward = !!now && this.project(view, pl, add(im.top, now.dir, 5)).y < this.project(view, pl, im.top).y;
-      const x = Math.max(4, Math.min(view.width - w - 26, right + 10));
-      const y = Math.max(28, Math.min(view.height - block - 24, upward ? low[1] + 14 : high[1] - block - 12));
-      ctx.fillStyle = 'rgba(10,12,16,0.88)';
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 5);
-      ctx.fill();
-      ctx.strokeStyle = IMPLANT_COLOR;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, x + 6, y + h / 2 + 0.5);
-      if (placing) continue;
-      // A small arrow: the label opens a menu.
-      const ax = x + w - 22 - 11;
-      ctx.beginPath();
-      ctx.moveTo(ax - 4, y + h / 2 - 2);
-      ctx.lineTo(ax + 4, y + h / 2 - 2);
-      ctx.lineTo(ax, y + h / 2 + 3);
-      ctx.closePath();
-      ctx.fill();
-      const bx = x + w - 11;
-      ctx.strokeStyle = '#ff8787';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(bx - 4, y + h / 2 - 4);
-      ctx.lineTo(bx + 4, y + h / 2 + 4);
-      ctx.moveTo(bx + 4, y + h / 2 - 4);
-      ctx.lineTo(bx - 4, y + h / 2 + 4);
-      ctx.stroke();
-      this.labels.set(view.frame.key, { x, y, w, h });
-      // With no abutment yet, a chip under the label that adds one.
-      if (!fit) {
-        const word = '+ Abutment';
-        const cw = ctx.measureText(word).width + 14;
-        const cx = Math.max(4, Math.min(view.width - cw - 4, x));
-        const cy = y + h + 3;
-        ctx.fillStyle = 'rgba(10,12,16,0.88)';
-        ctx.beginPath();
-        ctx.roundRect(cx, cy, cw, 20, 5);
-        ctx.fill();
-        ctx.strokeStyle = ABUTMENT_COLOR;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = ABUTMENT_COLOR;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(word, cx + 7, cy + 10.5);
-        this.adds.set(view.frame.key, { x: cx, y: cy, w: cw, h: 20 });
-      }
-      // Under it, how well the abutment suits what it is aimed at.
-      if (fit) {
-        // Two short lines, so the box fits a narrow cross-section.
-        ctx.font = FONT;
-        const fw = Math.max(...fit.map((t) => ctx.measureText(t).width)) + 12;
-        const fx = Math.max(4, Math.min(view.width - fw - 4, x));
-        ctx.fillStyle = ABUTMENT_COLOR;
-        ctx.beginPath();
-        ctx.roundRect(fx, y + h + 3, fw, 36, 5);
-        ctx.fill();
-        ctx.fillStyle = '#06202e';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        fit.forEach((t, i) => ctx.fillText(t, fx + 6, y + h + 13 + i * 16));
-      }
+      const tip = placing ? null : this.tipHandle(view, pl, im);
+      if (tip) Implants.drawHandle(ctx, tip.x, tip.y);
     }
   }
 }

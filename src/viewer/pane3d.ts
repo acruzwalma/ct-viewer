@@ -3,7 +3,7 @@
 
 import type { Vec3 } from '../volume';
 import { drawImplant3D } from './implant3d';
-import { IMPLANT_COLOR, Implants, tipOf, TURN_CURSOR, type AbutmentNow, type Implant } from './implants';
+import { Implants, tipOf, TURN_CURSOR, type AbutmentNow, type Implant } from './implants';
 import { Jaws, type JawPart, type JawWhere } from './jaws';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
@@ -32,6 +32,8 @@ export interface Host3D {
   /** Turns the implant being held to point at a place, and returns how far it now leans (degrees). */
   implantTurn(atMm: Vec3): number;
   implantDrop(): void;
+  /** The selected implant was clicked, not dragged: open its menu beside that place (stage coordinates). */
+  implantMenu(id: number, x: number, y: number): void;
   /** Where the jaws are in the reduced copy of the scan, or null when no jaw curve was found. */
   jawWhere(): JawWhere | null;
   hasJaws(): boolean;
@@ -127,13 +129,13 @@ export class Pane3D {
   /** The wait before the jaws are separated in the background, once the view has first shown. */
   private warm: number | null = null;
   /** The implants as last drawn on the model: outline and tip handle in view pixels, nearest last. */
-  private onModel: { implant: Implant; body: [number, number][]; tip: [number, number] | null }[] = [];
+  private onModel: { implant: Implant; body: [number, number][]; tip: [number, number] | null; chosen: boolean }[] = [];
   /**
    * The implant being dragged on the model. It moves in the plane of the picture: `from` is where
    * the part that is held started (block millimetres), `anchor` where the pointer took hold (view
    * pixels), and `handle` where the part itself was drawn then.
    */
-  private held: { part: 'body' | 'tip'; top: Vec3; from: Vec3; anchor: [number, number]; handle: [number, number]; moving: boolean } | null = null;
+  private held: { part: 'body' | 'tip'; top: Vec3; from: Vec3; anchor: [number, number]; handle: [number, number]; moving: boolean; menu: number | null } | null = null;
   /** Unit directions of the block's i, j, k axes in patient space (left, posterior, superior). */
   private axes: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   private style: Style3D = 'bone';
@@ -672,9 +674,9 @@ export class Pane3D {
   }
 
   /** The implant under a point of the view, and whether the point is on its tip handle or its body. */
-  private implantAt(x: number, y: number): { implant: Implant; part: 'body' | 'tip'; handle: [number, number] } | null {
+  private implantAt(x: number, y: number): { implant: Implant; part: 'body' | 'tip'; handle: [number, number]; chosen: boolean } | null {
     for (const m of this.onModel) {
-      if (m.tip && Math.hypot(x - m.tip[0], y - m.tip[1]) <= HANDLE_PX) return { implant: m.implant, part: 'tip', handle: m.tip };
+      if (m.tip && Math.hypot(x - m.tip[0], y - m.tip[1]) <= HANDLE_PX) return { implant: m.implant, part: 'tip', handle: m.tip, chosen: m.chosen };
     }
     for (const m of this.onModel) {
       let inside = false;
@@ -683,7 +685,7 @@ export class Pane3D {
         const [xb, yb] = m.body[b];
         if (ya > y !== yb > y && x < ((xb - xa) * (y - ya)) / (yb - ya) + xa) inside = !inside;
       }
-      if (inside) return { implant: m.implant, part: 'body', handle: [x, y] };
+      if (inside) return { implant: m.implant, part: 'body', handle: [x, y], chosen: m.chosen };
     }
     return null;
   }
@@ -813,7 +815,7 @@ export class Pane3D {
       const on = mode === 'rotate' && ev.button === 0 && !this.fixing && this.host.implantsLoose() ? this.implantAt(x, y) : null;
       if (on && this.host.implantGrab(on.implant.id, on.part)) {
         mode = 'implant';
-        this.held = { part: on.part, top: [...on.implant.top], from: on.part === 'tip' ? tipOf(on.implant) : [...on.implant.top], anchor: [x, y], handle: on.handle, moving: false };
+        this.held = { part: on.part, top: [...on.implant.top], from: on.part === 'tip' ? tipOf(on.implant) : [...on.implant.top], anchor: [x, y], handle: on.handle, moving: false, menu: on.chosen && on.part === 'body' ? on.implant.id : null };
       }
       if (mode === 'paint') this.stroke = [[x, y]];
       this.drag = { mode, x, y, travelled: 0 };
@@ -913,8 +915,11 @@ export class Pane3D {
       if (this.pointers.size < 2) this.pinch = null;
       this.drag = null;
       if (this.held) {
+        const h = this.held;
         this.held = null;
         this.host.implantDrop();
+        // A click, not a drag, on the selected implant opens its menu.
+        if (!h.moving && h.menu !== null && ev.type === 'pointerup') this.host.implantMenu(h.menu, this.rect.x + h.anchor[0], this.rect.y + h.anchor[1]);
       }
       this.host.tag(0, 0, null);
       // A press without movement is a click on the model: take the slice views there.
@@ -1076,24 +1081,20 @@ export class Pane3D {
       const end = im.chosen && !this.host.aiming() ? project(tipOf(im.implant)) : null;
       const tip = end && top && Math.hypot(end[0] - top[0], end[1] - top[1]) > HANDLE_PX * 1.5 ? end : null;
       if (tip) Implants.drawHandle(ctx, tip[0], tip[1]);
-      this.onModel.push({ implant: im.implant, body, tip });
-      const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
-      ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const label = im.abutment ? `${im.text}  ·  ${im.abutment.angle}°` : im.text;
-      const w = ctx.measureText(label).width + 12;
-      const lx = Math.max(4, Math.min(this.rect.w - w - 4, Math.max(...body.map((p) => p[0])) + 10));
-      const ly = Math.max(30, high[1] - 14);
-      ctx.fillStyle = 'rgba(10,12,16,0.85)';
-      ctx.beginPath();
-      ctx.roundRect(lx, ly - 11, w, 22, 5);
-      ctx.fill();
-      ctx.strokeStyle = IMPLANT_COLOR;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.fillText(label, lx + 6, ly + 0.5);
+      this.onModel.push({ implant: im.implant, body, tip, chosen: im.chosen });
+      // Its short label, on the implant itself: nothing beside it to cover the bone.
+      const mid = project(add(im.implant.top, im.implant.dir, im.implant.length * 0.45));
+      if (mid) {
+        ctx.font = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(40, 8, 26, 0.9)';
+        ctx.strokeText(im.text, mid[0], mid[1] + 0.5);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(im.text, mid[0], mid[1] + 0.5);
+      }
     }
     // The toggle is offered only when there is an implant it would bring back.
     if (this.othersButton.hidden !== (elsewhere === 0)) this.othersButton.hidden = elsewhere === 0;

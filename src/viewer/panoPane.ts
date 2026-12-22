@@ -21,7 +21,7 @@ export interface PanoHost {
   sections(): { cols: number[]; middle: number; up: number; down: number } | null;
   /** Each implant's two ends (voxels) and its radius (mm). */
   /** `profile` is the implant's outer shape: its radius (mm) at fractions of the way from top to tip. */
-  implants(): { id: number; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[];
+  implants(): { id: number; name: string; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[];
   /**
    * A press at an image position (column, row), on an implant's body or tip or on neither.
    * True when it was taken: an implant is being placed there, or the one pressed is now dragged.
@@ -29,7 +29,8 @@ export interface PanoHost {
   implantPress(id: number | null, part: 'body' | 'tip' | null, col: number, row: number): boolean;
   /** The pointer has moved to this image position during such a drag; x and y are stage coordinates. */
   implantDrag(col: number, row: number, x: number, y: number): void;
-  implantRelease(): void;
+  /** The press has ended at this place (stage coordinates). */
+  implantRelease(x: number, y: number): void;
   /** The pointer is over this image position with no button down. True while an implant is being aimed. */
   implantHover(col: number, row: number): boolean;
   /** The wheel was turned over the panoramic: the cross-sections step along the jaw. */
@@ -301,7 +302,10 @@ export class PanoPane {
     const end = (ev: PointerEvent) => {
       this.pointers.delete(ev.pointerId);
       if (this.pointers.size < 2) this.pinch = null;
-      if (this.drag?.mode === 'implant') this.host.implantRelease();
+      if (this.drag?.mode === 'implant') {
+        const [x, y] = this.local(ev);
+        this.host.implantRelease(this.rect.x + x, this.rect.y + y);
+      }
       this.drag = null;
       this.host.tag(0, 0, null);
     };
@@ -472,6 +476,16 @@ export class PanoPane {
       ctx.strokeStyle = IMPLANT_COLOR;
       ctx.lineWidth = im.chosen ? 2 : 1.5;
       ctx.stroke();
+      // Its short label, on the implant itself.
+      ctx.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(40, 8, 26, 0.9)';
+      ctx.strokeText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
       if (im.chosen && !im.placing) Implants.drawHandle(ctx, b[0], b[1]);
     }
     // Fainter when the crosshair is well off the slab, where the mark is only approximate.

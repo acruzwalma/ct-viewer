@@ -63,6 +63,8 @@ export interface MeasureSummary {
   color: PlaneColor;
   text: string;
   selected: boolean;
+  /** For an implant: its number, the user's label for it (may be empty), its size, and what its abutment says. */
+  implant?: { id: number; name: string; size: string; abutment: [string, string] | null };
 }
 
 type Part = number | 'body';

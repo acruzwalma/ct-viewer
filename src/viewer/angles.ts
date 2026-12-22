@@ -6,6 +6,8 @@ import type { Vec3 } from '../volume';
 
 export interface AnglePath {
   id: number;
+  /** What the implant is called: the user's label, or "No. 3". */
+  name: string;
   /** 1 lower jaw, 2 upper jaw. */
   jaw: 1 | 2;
   /** Unit vector along the path of draw, away from the implant. */
@@ -135,19 +137,19 @@ export class AngleWindow {
       : !chosen
         ? 'Select an implant to compare the others in its jaw with it.'
         : !others.length
-          ? `No. ${chosen.id} is the only implant in this jaw.`
-          : `Compared with No. ${chosen.id}  (${chosen.note})`;
+          ? `${chosen.name} is the only implant in this jaw.`
+          : `Compared with ${chosen.name}  (${chosen.note})`;
 
-    const key = `${chosen?.id ?? 0}:${others.map((p) => p.id).join(',')}`;
+    const key = `${chosen?.id ?? 0}:${others.map((p) => `${p.id}=${p.name}`).join(',')}`;
     if (key !== this.built) {
       this.built = key;
       this.rows.replaceChildren();
       this.cells.clear();
       for (const p of others) {
         const row = el('button', 'angle-row', this.rows);
-        row.title = `Compare with No. ${p.id} instead`;
+        row.title = `Compare with ${p.name} instead`;
         row.addEventListener('click', () => this.host.select(p.id));
-        el('span', 'angle-name', row, `No. ${p.id}`);
+        el('span', 'angle-name', row, p.name);
         this.cells.set(p.id, { note: el('span', 'angle-note', row), angle: el('span', 'angle-value', row) });
       }
     }
@@ -162,19 +164,19 @@ export class AngleWindow {
 
     // The two paths furthest apart in this jaw, whichever implant is selected.
     let most = -1;
-    let pair: [number, number] = [0, 0];
+    let pair: [string, string] = ['', ''];
     for (let a = 0; a < mine.length; a++) {
       for (let b = a + 1; b < mine.length; b++) {
         const degrees = angleBetween(mine[a].path, mine[b].path);
         if (degrees > most) {
           most = degrees;
-          pair = [mine[a].id, mine[b].id];
+          pair = [mine[a].name, mine[b].name];
         }
       }
     }
     this.widest.hidden = most < 0;
     if (most >= 0) {
-      this.widest.textContent = `Furthest apart: No. ${pair[0]} and No. ${pair[1]}  ·  ${most.toFixed(1)}°`;
+      this.widest.textContent = `Furthest apart: ${pair[0]} and ${pair[1]}  ·  ${most.toFixed(1)}°`;
       this.tone(this.widest, most);
     }
   }

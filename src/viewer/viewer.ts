@@ -185,6 +185,7 @@ export class Viewer {
   private pane3d!: Pane3D;
   private vol3d: Volume3D | null = null;
   private angles!: AngleWindow;
+  private nameInput!: HTMLInputElement;
   private threeOn = false;
   private threeMax = false;
   private cutPane!: CutPane;
@@ -239,7 +240,7 @@ export class Viewer {
   private placedAt = 0;
   /** The plane the view along an implant showed when a drag inside it began. */
   private frozen: { eu: Vec3; ev: Vec3 } | null = null;
-  private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3; press: [number, number]; moving: boolean } | null = null;
+  private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3; press: [number, number]; moving: boolean; menu: number | null } | null = null;
   /** The implant the cut view is looking along, if it is. */
   private alongImplant: number | null = null;
   /** The implant the cross-sections were last brought to. */
@@ -363,10 +364,11 @@ export class Viewer {
           if (this.implants.point(at, null)) this.moveCross(this.voxelOf(at));
           return true;
         }
+        const was = this.implants.selected === id;
         const im = this.implants.begin(id, part);
         if (!im) return false;
         const from = part === 'tip' ? tipOf(im) : im.top;
-        this.panoDrag = { part, start: [col, row], spot: this.panoSpot(from), from: [...from], press: [NaN, NaN], moving: false };
+        this.panoDrag = { part, start: [col, row], spot: this.panoSpot(from), from: [...from], press: [NaN, NaN], moving: false, menu: was && part === 'body' ? id : null };
         return true;
       },
       implantDrag: (col, row, x, y) => {
@@ -390,9 +392,12 @@ export class Viewer {
         const im = this.implants.selected === null ? undefined : this.implants.get(this.implants.selected);
         this.tagAt(x, y, d.part === 'body' || !im ? 'Move' : `Tilt ${this.implants.tilt(im).toFixed(0)}°`);
       },
-      implantRelease: () => {
+      implantRelease: (x, y) => {
+        const d = this.panoDrag;
         this.panoDrag = null;
         this.implants.pointerUp();
+        // A click, not a drag, on the selected implant opens its menu.
+        if (d && !d.moving && d.menu !== null) this.implantMenuAt(d.menu, x, y);
       },
       wheelSections: (delta) => this.sectionPane.wheel(delta),
       implantHover: (col, row) => {
@@ -505,6 +510,7 @@ export class Viewer {
         return im ? this.implants.tilt(im) : 0;
       },
       implantDrop: () => this.implants.pointerUp(),
+      implantMenu: (id, x, y) => this.implantMenuAt(id, x, y),
       hasJaws: () => this.pano !== null,
       pathOf: (im) => this.implants.abutment(im)?.dir ?? [-im.dir[0], -im.dir[1], -im.dir[2]],
       jawByHeight: (mm) => {
@@ -521,7 +527,7 @@ export class Viewer {
         if (this.alongImplant !== null) return [];
         return points.map((v) => [v[0] * sp[0], v[1] * sp[1], v[2] * sp[2]] as Vec3);
       },
-      implants: () => this.implants.items.map((im) => ({ implant: im, abutment: this.implants.abutment(im), chosen: im.id === this.implants.selected, text: Implants.sizeText(im) })),
+      implants: () => this.implants.items.map((im) => ({ implant: im, abutment: this.implants.abutment(im), chosen: im.id === this.implants.selected, text: Implants.shortName(im) })),
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -547,6 +553,7 @@ export class Viewer {
             const now = this.implants.abutment(im);
             return {
               id: im.id,
+              name: Implants.nameOf(im),
               jaw: this.pane3d.jawOf(im),
               path: now?.dir ?? [-im.dir[0], -im.dir[1], -im.dir[2]],
               note: now ? `${now.angle}° abutment` : 'no abutment',
@@ -865,8 +872,9 @@ export class Viewer {
   /** Measurements, then implants, as one list for the top bar. */
   private listed(): MeasureSummary[] {
     const implants: MeasureSummary[] = this.implants.items.map((im) => ({
-      id: IMPLANT_IDS + im.id, kind: 'implant', label: `No. ${im.id}`, color: 'implant', selected: im.id === this.implants.selected,
+      id: IMPLANT_IDS + im.id, kind: 'implant', label: Implants.nameOf(im), color: 'implant', selected: im.id === this.implants.selected,
       text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : ''),
+      implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im) },
     }));
     return [...this.marks.summary(), ...implants];
   }
@@ -1042,13 +1050,13 @@ export class Viewer {
   }
 
   /** Each implant's two ends as voxels, for the panoramic. */
-  private implantEnds(): { id: number; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[] {
+  private implantEnds(): { id: number; name: string; top: Vec3; tip: Vec3; radius: number; profile: [number, number][]; chosen: boolean; placing: boolean; abutment: { neck: Vec3; end: Vec3 } | null }[] {
     if (!this.vol) return [];
     return this.implants.items.map((im) => {
       const now = this.implants.abutment(im);
       const shape = now ? abutmentRings(im, now, 4) : null;
       return {
-        id: im.id, top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
+        id: im.id, name: Implants.shortName(im), top: this.voxelOf(im.top), tip: this.voxelOf(tipOf(im)), radius: im.diameter / 2,
         profile: stationsOf(im).map((t): [number, number] => [t / im.length, crestAt(im, t)]),
         chosen: im.id === this.implants.selected, placing: this.implants.placing() && im.id === this.implants.selected,
         abutment: shape ? { neck: this.voxelOf(shape.neck), end: this.voxelOf(shape.end) } : null,
@@ -1144,6 +1152,24 @@ export class Viewer {
   /** Enter while adjusting the separation of the jaws: does what was painted. False when there is nothing to apply. */
   applyAdjust(): boolean {
     return this.pane3d.applyPaint();
+  }
+
+  /** Opens an implant's menu beside a place on the views (stage coordinates). */
+  implantMenuAt(id: number, x: number, y: number): void {
+    const im = this.implants.get(id);
+    if (im) this.openSizeMenu(im, x + 18, y - 30, y + 30);
+  }
+
+  /** Gives an implant the standard abutment that fits best. */
+  addAbutment(id: number): void {
+    this.implants.setAbutment(id, { angle: null });
+    if (this.sizeFor === id) this.markSizes();
+  }
+
+  /** Gives an implant the user's own label. */
+  renameImplant(id: number, name: string): void {
+    this.implants.rename(id, name);
+    if (this.sizeFor === id) this.markSizes();
   }
 
   /** Sets the angle up to which the abutment angles window shows green. */
@@ -1284,6 +1310,18 @@ export class Viewer {
   private buildSizeMenu(): void {
     const menu = (this.sizeMenu = el('div', 'implant-menu', this.stage));
     menu.hidden = true;
+    // Its label: whatever the user wants to call it. The first three characters show on the implant.
+    const naming = el('label', 'implant-row', menu);
+    el('span', 'implant-name', naming).textContent = 'Label';
+    const name = (this.nameInput = el('input', 'implant-label', naming));
+    name.type = 'text';
+    name.maxLength = 24;
+    name.title = 'Your own label for this implant, such as a tooth number. Its first three characters show on the implant.';
+    name.addEventListener('input', () => this.sizeFor !== null && this.implants.rename(this.sizeFor, name.value));
+    name.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' || ev.key === 'Escape') name.blur();
+    });
     const row = (name: string, values: number[], kind: 'd' | 'l') => {
       const r = el('div', 'implant-row', menu);
       el('span', 'implant-name', r).textContent = name;
@@ -1353,6 +1391,13 @@ export class Viewer {
     across.textContent = 'Show on the cross-sections';
     across.title = 'Brings the cross-sections to this implant, so the middle one passes through it';
     across.addEventListener('click', () => this.sizeFor !== null && this.showImplantOnSections(this.sizeFor));
+    const remove = el('button', 'implant-along implant-delete', menu);
+    remove.textContent = 'Delete this implant';
+    remove.addEventListener('click', () => {
+      const id = this.sizeFor;
+      this.closeSizeMenu();
+      if (id !== null) this.implants.remove(id);
+    });
     // A press anywhere else puts the menu away.
     document.addEventListener('pointerdown', (ev) => {
       if (!menu.hidden && !menu.contains(ev.target as Node)) this.closeSizeMenu();
@@ -1361,6 +1406,10 @@ export class Viewer {
 
   private markSizes(): void {
     const im = this.sizeFor === null ? undefined : this.implants.get(this.sizeFor);
+    if (im && document.activeElement !== this.nameInput) {
+      this.nameInput.value = im.name ?? '';
+      this.nameInput.placeholder = `No. ${im.id}`;
+    }
     const ab = im?.abutment;
     for (const b of this.sizeMenu.querySelectorAll<HTMLElement>('.implant-chip')) {
       const k = b.dataset.k;
@@ -1372,7 +1421,7 @@ export class Viewer {
         // "Parallel" is set with the button below; it shows here only while it applies.
         if (k === 'parallel') {
           b.hidden = !on;
-          if (on) b.textContent = `Parallel to No. ${ab!.aim}`;
+          if (on) b.textContent = `Parallel to ${typeof ab!.aim === 'number' && this.implants.get(ab!.aim) ? Implants.nameOf(this.implants.get(ab!.aim)!) : 'No. ' + ab!.aim}`;
         }
       }
       b.setAttribute('aria-pressed', String(on));

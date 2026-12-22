@@ -59,8 +59,12 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   panoramic or the 3D model; the implant follows the pointer between the clicks and its length
   snaps to the nearest size. A double-click gives a standard upright 4.0 × 10 mm. Afterwards it
   moves in the directions of the picture it is dragged on (along the jaw on the panoramic, cheek
-  to tongue on a cross-section), the round handle at its tip tilts it about its top, and its
-  label opens the diameters and lengths. Each implant is an object in the scan, so every view
+  to tongue on a cross-section), the round handle at its tip tilts it about its top. Each
+  implant carries a short label on itself and nothing beside it, so the bone round it stays
+  clear: the first three characters of a name the user can give it (a tooth number, say), or its
+  number. A click on the selected implant's label opens its menu: name, diameters and lengths,
+  abutment and views. Its size and what its abutment says are in the “Implants & measurements”
+  list in the top bar, which can be dragged out by its heading to float over the views. Each implant is an object in the scan, so every view
   shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A click on
   an implant selects it without moving it (it only moves once dragged 3 pixels), and Ctrl+Z takes
   back the last change to an implant, step by step. A button on
@@ -69,7 +73,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Angled abutments on an implant: none, a chosen standard angle (0, 17, 30, 45, 60°) or the best
   fit. The path of draw shows as a see-through blue shadow that fades with distance. It is aimed
   at the middle of the teeth beside the implant (taken from the jaw curve at crown height), or
-  upright, and the label says how far off it is. A handle turns the abutment about the implant,
+  upright, and the list says how far off it is. A handle turns the abutment about the implant,
   and one click makes every other implant's abutment parallel to the chosen one.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back

@@ -325,6 +325,102 @@ kbd {
   overflow: auto;
 }
 
+/* The list dragged out of the top bar: it floats over the views and stays open. */
+.menu.floating {
+  position: fixed;
+  right: auto;
+  z-index: 30;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+}
+
+.menu.floating .marks-list {
+  max-height: min(70vh, 560px);
+}
+
+.marks-head {
+  gap: 10px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.marks-head > span:first-child {
+  flex: 1;
+}
+
+.marks-dock {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.marks-dock:hover {
+  background: var(--raised-hover);
+  color: var(--text);
+}
+
+/* An implant's row: its label to type in, then its size over what its abutment says. */
+.mark-implant {
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+}
+
+.mark-name {
+  width: 88px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.mark-name:focus {
+  outline: 1px solid var(--accent);
+}
+
+.mark-implant .mark-go {
+  grid-template-columns: auto;
+  white-space: nowrap;
+}
+
+.mark-implant .mark-go::before {
+  display: none;
+}
+
+.mark-implant .mark-where,
+.mark-implant .mark-value {
+  grid-column: 1;
+}
+
+.mark .mark-menu,
+.mark .mark-add {
+  align-self: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mark .mark-add {
+  color: #8cdcff;
+  font-size: 12px;
+}
+
+.mark .mark-menu:hover,
+.mark .mark-add:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
 .mark {
   display: flex;
   align-items: stretch;
@@ -1187,6 +1283,20 @@ kbd {
 .implant-name {
   width: 62px;
   color: var(--muted);
+}
+
+.implant-label {
+  width: 150px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised-hover);
+  color: var(--text);
+  font: inherit;
+}
+
+.implant-delete {
+  color: #ffa8a8;
 }
 
 .implant-chip,

@@ -187,7 +187,7 @@ function showTip(): void {
   } else if (context.implant && currentTool === 'crosshair') {
     text = context.alongImplant && context.over === 'cut'
       ? 'Wheel turns the view about the implant  ·  drag the implant to move it, its tip to tilt it  ·  Delete removes it'
-      : 'Drag the implant to move it  ·  drag the round handle at its tip to tilt it  ·  click its label to change the size  ·  Delete removes it';
+      : 'Drag the implant to move it  ·  drag the round handle at its tip to tilt it  ·  click the label on it for its size, abutment and name  ·  Delete removes it';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
   else if (context.over === 'sections' && currentTool === 'crosshair') {
     text = 'Wheel steps along the jaw  ·  Ctrl-wheel zooms  ·  click to bring the other views here  ·  Distance measures true size';
@@ -411,36 +411,85 @@ function listMeasurements(list: MeasureSummary[]): void {
   measurements = list;
   const wrap = $('marks-wrap');
   wrap.hidden = list.length === 0;
-  if (list.length === 0) $('marks-menu').hidden = true;
+  if (list.length === 0) {
+    dockMarks();
+    $('marks-menu').hidden = true;
+  }
   $('marks-count').textContent = String(list.length);
   // Lengths cannot be truer than the scan's own grain, so say what that is.
   $('marks-voxel').textContent = volume ? `voxel ${+Math.max(...volume.spacing).toFixed(2)} mm` : '';
-  $('marks-list').replaceChildren(
-    ...list.map((m) => {
-      const row = document.createElement('div');
-      row.className = `mark${m.selected ? ' is-selected' : ''}`;
-      row.style.setProperty('--plane', PLANE_COLORS[m.color]);
-      const go = document.createElement('button');
-      go.className = 'mark-go';
-      go.title = 'Show this measurement';
-      const where = document.createElement('span');
-      where.className = 'mark-where';
-      where.textContent = `${KIND_NAMES[m.kind]} · ${m.label}`;
-      const value = document.createElement('span');
-      value.className = 'mark-value';
-      value.textContent = m.text;
-      go.append(where, value);
-      go.addEventListener('click', () => viewer?.showMeasurement(m.id));
-      const del = document.createElement('button');
-      del.className = 'mark-del';
-      del.textContent = '✕';
-      del.title = 'Delete this measurement';
-      del.setAttribute('aria-label', del.title);
-      del.addEventListener('click', () => viewer?.removeMeasurement(m.id));
-      row.append(go, del);
-      return row;
-    }),
-  );
+  $('marks-list').replaceChildren(...list.map((m) => (m.implant ? implantRow(m) : measureRow(m))));
+}
+
+function measureRow(m: MeasureSummary): HTMLElement {
+  const row = document.createElement('div');
+  row.className = `mark${m.selected ? ' is-selected' : ''}`;
+  row.style.setProperty('--plane', PLANE_COLORS[m.color]);
+  const go = document.createElement('button');
+  go.className = 'mark-go';
+  go.title = 'Show this measurement';
+  const where = document.createElement('span');
+  where.className = 'mark-where';
+  where.textContent = `${KIND_NAMES[m.kind]} · ${m.label}`;
+  const value = document.createElement('span');
+  value.className = 'mark-value';
+  value.textContent = m.text;
+  go.append(where, value);
+  go.addEventListener('click', () => viewer?.showMeasurement(m.id));
+  row.append(go, rowButton('✕', 'mark-del', 'Delete this measurement', () => viewer?.removeMeasurement(m.id)));
+  return row;
+}
+
+function rowButton(text: string, cls: string, title: string, act: (b: HTMLButtonElement) => void): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.className = cls;
+  b.textContent = text;
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.addEventListener('click', () => act(b));
+  return b;
+}
+
+/** An implant's row: its label (which can be changed here), its size, what its abutment says, its menu, and a way to delete it. */
+function implantRow(m: MeasureSummary): HTMLElement {
+  const im = m.implant!;
+  const row = document.createElement('div');
+  row.className = `mark mark-implant${m.selected ? ' is-selected' : ''}`;
+  row.style.setProperty('--plane', PLANE_COLORS[m.color]);
+  const name = document.createElement('input');
+  name.className = 'mark-name';
+  name.type = 'text';
+  name.maxLength = 24;
+  name.value = im.name;
+  name.placeholder = `No. ${im.id}`;
+  name.title = 'Your own label for this implant, such as a tooth number. Its first three characters show on the implant.';
+  name.setAttribute('aria-label', `Label for implant No. ${im.id}`);
+  name.addEventListener('change', () => viewer?.renameImplant(im.id, name.value));
+  name.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === 'Escape') name.blur();
+    e.stopPropagation();
+  });
+  const go = document.createElement('button');
+  go.className = 'mark-go';
+  go.title = 'Show this implant';
+  const size = document.createElement('span');
+  size.className = 'mark-value';
+  size.textContent = im.size;
+  const fit = document.createElement('span');
+  fit.className = 'mark-where';
+  fit.textContent = im.abutment ? im.abutment.join('  ·  ') : 'No abutment';
+  go.append(size, fit);
+  go.addEventListener('click', () => viewer?.showMeasurement(m.id));
+  const menu = rowButton('▾', 'mark-menu', 'Size, abutment and views for this implant', (b) => {
+    // The menu opens over the views, beside this row.
+    const at = b.getBoundingClientRect();
+    const stage = $('stage').getBoundingClientRect();
+    viewer?.implantMenuAt(im.id, at.left - stage.left - 340, at.bottom - stage.top + 34);
+  });
+  row.append(name, go);
+  if (!im.abutment) row.append(rowButton('+ Abutment', 'mark-add', 'Add the abutment that fits best', () => viewer?.addAbutment(im.id)));
+  row.append(menu, rowButton('✕', 'mark-del', 'Delete this implant', () => viewer?.removeMeasurement(m.id)));
+  return row;
 }
 
 function copyMeasurements(): void {
@@ -463,7 +512,8 @@ const menus: { button: HTMLElement; menu: HTMLElement }[] = [
 
 function closeMenus(except?: HTMLElement): void {
   for (const m of menus) {
-    if (m.menu === except) continue;
+    // The list of implants and measurements stays open while it is floating over the views.
+    if (m.menu === except || m.menu.classList.contains('floating')) continue;
     m.menu.hidden = true;
     m.button.setAttribute('aria-expanded', 'false');
   }
@@ -471,6 +521,14 @@ function closeMenus(except?: HTMLElement): void {
 
 for (const m of menus) {
   m.button.addEventListener('click', () => {
+    // Floating, the list goes back to the top bar and stays open there.
+    if (m.menu.classList.contains('floating')) {
+      dockMarks();
+      closeMenus();
+      m.menu.hidden = false;
+      m.button.setAttribute('aria-expanded', 'true');
+      return;
+    }
     const opening = m.menu.hidden;
     closeMenus();
     m.menu.hidden = !opening;
@@ -481,6 +539,51 @@ for (const m of menus) {
 window.addEventListener('pointerdown', (e) => {
   if (!(e.target as HTMLElement).closest('.menu-wrap')) closeMenus();
 });
+
+// The list of implants and measurements can be dragged out of the top bar by its heading, to
+// float over the views and stay open; its cross, or the button in the top bar, puts it back.
+const marksMenu = $('marks-menu');
+
+function dockMarks(): void {
+  marksMenu.classList.remove('floating');
+  marksMenu.style.left = marksMenu.style.top = '';
+  $('marks-dock').hidden = true;
+  $('marks-head').title = 'Drag this bar to float the list over the views';
+}
+
+$('marks-dock').addEventListener('click', () => {
+  dockMarks();
+  marksMenu.hidden = true;
+  $('marks').setAttribute('aria-expanded', 'false');
+});
+
+{
+  const head = $('marks-head');
+  let grab: { x: number; y: number; left: number; top: number } | null = null;
+  head.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const r = marksMenu.getBoundingClientRect();
+    grab = { x: e.clientX, y: e.clientY, left: r.left, top: r.top };
+    head.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!grab) return;
+    if (!marksMenu.classList.contains('floating')) {
+      if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 4) return;
+      marksMenu.classList.add('floating');
+      $('marks-dock').hidden = false;
+      head.title = 'Drag to move the list';
+    }
+    const left = Math.max(0, Math.min(window.innerWidth - marksMenu.offsetWidth, grab.left + e.clientX - grab.x));
+    const top = Math.max(0, Math.min(window.innerHeight - 40, grab.top + e.clientY - grab.y));
+    marksMenu.style.left = `${left}px`;
+    marksMenu.style.top = `${top}px`;
+  });
+  const drop = () => (grab = null);
+  head.addEventListener('pointerup', drop);
+  head.addEventListener('pointercancel', drop);
+}
 
 // ---- controls ---------------------------------------------------------------------------
 
