@@ -65,8 +65,12 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   or none were found. What is found is the air of the sinus and whatever lines its floor, down
   to the bone.
 - The nerve canals of the lower jaw (Nerve, under More tools). A few seconds after a scan opens
-  the viewer proposes each canal: it straightens that side of the jaw along the jaw curve at the
-  scan's full detail and finds the best dark tube through it. The proposal is drawn dashed where
+  the viewer proposes each canal, from the mental foramen to the lingula: it straightens that side
+  of the jaw along the jaw curve at the scan's full detail, works out where the canal should be
+  (its height over the lower border of the jaw and its length, measured from where the ramus
+  begins, as marked by the owner on sixteen canals), looks for the mental foramen as a hollow in
+  the cheek side of the jaw near where the canal should begin, and finds the best unbroken line
+  near that course with a dark middle and a wall above and below. The proposal is drawn dashed where
   a clear tube was found and faint and dotted where the tracer only joined those stretches up,
   as rings on the slices and cross-sections and as a line on the panoramic. It counts for nothing
   until it is the user's: Accept takes the whole line, and a click on the canal in any slice or
@@ -203,13 +207,14 @@ npm run dev
   one the scan stops below. The finder was checked by eye on 28 public scans: it found 47 of the
   48 sinuses in view. It needs the jaw separation, which now runs in the background as soon as a
   scan is in.
-- The nerve canal proposal is a guess to be checked, not a finding. On 28 public scans it was
-  offered on 47 of 56 sides; on a sample looked at by eye most follow the canal's course, and
-  some take a wrong turn for a stretch (into a tooth socket, for instance), which is why nothing
-  is measured against it until the user has made it theirs. There are no reference tracings for
-  those scans, so its accuracy in millimetres is not known. The canal's own width is not
-  measured: distances assume a 3 mm tube. It follows the panoramic's jaw curve from 16 to 78 mm
-  round from the front, so it does not reach far up the ramus, and it fails where that curve
+- The nerve canal proposal is a guess to be checked, not a finding, which is why nothing is
+  measured against it until the user has made it theirs. Against the owner's marks on sixteen
+  canals (eight public scans, clicked on the panoramic, by their own account roughly) it lies
+  2.5 mm away on average up and down, under 3 mm on 12 of the 16; it starts within about 1.4 mm
+  of the marked mental foramen and ends within about 2 mm of the marked lingula; and it finds the
+  foramen by itself on 8 of 16. Those are the same canals its expected course was taken from, so
+  on other scans it will do worse. The canal's own width is not
+  measured: distances assume a 3 mm tube. It follows the panoramic's jaw curve, so it fails where that curve
   leaves the jaw. Not shown on the 3D model yet.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
