@@ -488,7 +488,7 @@ export class Viewer {
       },
       aimMm: (mm) => this.implants.aim(mm),
       aiming: () => this.implants.placing(),
-      implantsLoose: () => this.tool === 'crosshair' && !this.implants.placing() && !this.justPlaced(),
+      implantsLoose: () => this.tool === 'crosshair' && !this.implants.placing(),
       implantGrab: (id, part) => {
         this.closeSizeMenu();
         return this.implants.begin(id, part) !== null;
@@ -501,6 +501,11 @@ export class Viewer {
       },
       implantDrop: () => this.implants.pointerUp(),
       hasJaws: () => this.pano !== null,
+      jawByHeight: (mm) => {
+        const { w, flipW } = this.panes[0].plane!;
+        const bite = this.pano ? this.pano.biteSlice + 0.5 : this.vol!.dims[w] / 2;
+        return (mm[w] / this.vol!.spacing[w] - bite) * (flipW ? 1 : -1) > 0 ? 2 : 1;
+      },
       jawWhere: () => this.jawWhere(),
       jawsChanged: () => this.emitContext(),
       cutMarks: () => {
@@ -1090,6 +1095,19 @@ export class Viewer {
     return this.implants.undo();
   }
 
+  /**
+   * Shows the 3D model looking straight down an implant's path of draw: the path its abutment
+   * gives it, or its own axis when it has none.
+   */
+  async lookDownPath(id: number): Promise<void> {
+    const im = this.implants.get(id);
+    if (!im) return;
+    this.closeSizeMenu();
+    await this.show3D(true, () => {});
+    const path = this.implants.abutment(im)?.dir ?? ([-im.dir[0], -im.dir[1], -im.dir[2]] as Vec3);
+    this.pane3d.lookAlong(im, path);
+  }
+
   /** Where the jaws are in the reduced copy of the scan the 3D model is drawn from. */
   private jawWhere(): JawWhere | null {
     const vol = this.vol;
@@ -1277,6 +1295,10 @@ export class Viewer {
     along.textContent = 'View along the implant';
     along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
     along.addEventListener('click', () => this.sizeFor !== null && this.viewAlongImplant(this.sizeFor));
+    const down = el('button', 'implant-along', menu);
+    down.textContent = 'Look down the path of draw';
+    down.title = 'Turns the 3D model to look straight down this implant’s path of draw, with only its own jaw showing, so you see where the screw channel comes out on the biting surface';
+    down.addEventListener('click', () => this.sizeFor !== null && void this.lookDownPath(this.sizeFor));
     const across = el('button', 'implant-along', menu);
     across.textContent = 'Show on the cross-sections';
     across.title = 'Brings the cross-sections to this implant, so the middle one passes through it';

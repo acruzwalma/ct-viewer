@@ -85,6 +85,14 @@ export class Jaws {
     return true;
   }
 
+  /** The part a voxel of the reduced copy belongs to: 1 lower jaw, 2 upper jaw and skull, 0 neither or not known. */
+  partAt(i: number, j: number, k: number): number {
+    const v = this.volume;
+    if (!v || !this.part) return 0;
+    const [ni, nj, nk] = v.dims;
+    return i < 0 || j < 0 || k < 0 || i >= ni || j >= nj || k >= nk ? 0 : this.part[i + ni * (j + nj * k)];
+  }
+
   /** The scan with only one part left in it, or null while the parts are not known yet. */
   only(want: JawPart): Uint8Array | null {
     const whole = this.volume?.data;

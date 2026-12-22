@@ -1221,6 +1221,27 @@ kbd {
   color: #0b0d10;
 }
 
+.three-pane [data-act] {
+  margin-right: 6px;
+}
+
+.pane-seg {
+  display: flex;
+  gap: 1px;
+}
+
+.pane-seg .pane-btn-text {
+  border-radius: 0;
+}
+
+.pane-seg .pane-btn-text:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.pane-seg .pane-btn-text:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
 .three-pane.fixing {
   cursor: crosshair;
 }

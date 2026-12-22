@@ -23,9 +23,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
-- The jaws as separate parts: a menu on the 3D view shows everything, the lower jaw alone, or the
-  upper jaw and skull alone. The two are separated the first time a jaw is asked for, in the
-  background, in about half a second: marks for each jaw are grown through the bone, thickest
+- The jaws as separate parts: three buttons on the 3D view show the whole scan, the upper jaw and
+  skull alone, or the lower jaw alone, each with the implants in it; everything that works on the
+  whole model works on one jaw. “Look down the path of draw” in an implant's menu turns the model
+  to look straight down its path with only its own jaw showing. The two jaws are separated in the
+  background shortly after the 3D view first opens, in about half a second: marks for each jaw are grown through the bone, thickest
   bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
   up with the wrong jaw, Fix and a click on that piece move it to the other one; Ctrl+Z or Undo
   takes a click back.

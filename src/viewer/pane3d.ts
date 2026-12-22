@@ -35,6 +35,8 @@ export interface Host3D {
   /** Where the jaws are in the reduced copy of the scan, or null when no jaw curve was found. */
   jawWhere(): JawWhere | null;
   hasJaws(): boolean;
+  /** Which jaw a place is in going by its height alone: 1 below the bite, 2 above it. */
+  jawByHeight(positionMm: Vec3): 1 | 2;
   /** Called when the part shown, or the fixing of it, changes. */
   jawsChanged(): void;
 }
@@ -83,7 +85,7 @@ export class Pane3D {
   rect = { x: 0, y: 0, w: 0, h: 0 };
   private title: HTMLElement;
   private styleSelect: HTMLSelectElement;
-  private partSelect: HTMLSelectElement;
+  private partButtons: HTMLElement;
   private fixButton: HTMLButtonElement;
   private undoButton: HTMLButtonElement;
   private volume: Volume3D | null = null;
@@ -93,6 +95,8 @@ export class Pane3D {
   private shown: Uint8Array | null = null;
   /** True while clicks on the model move pieces from one jaw to the other. */
   fixing = false;
+  /** The wait before the jaws are separated in the background, once the view has first shown. */
+  private warm: number | null = null;
   /** The implants as last drawn on the model: outline and tip handle in view pixels, nearest last. */
   private onModel: { implant: Implant; body: [number, number][]; tip: [number, number] | null }[] = [];
   /**
@@ -108,6 +112,8 @@ export class Pane3D {
   private shift = 0;
   private yaw = 0;
   private pitch = 0;
+  /** Turn of the picture about the line of sight (degrees). */
+  private roll = 0;
   private distance = 500;
   private home = 500;
   /** Where the camera looks, as an offset (mm, patient space) from the middle of the block. */
@@ -127,24 +133,38 @@ export class Pane3D {
 
     const tools = child('div', 'pane-tools', e);
     this.fixButton = child('button', 'pane-btn pane-btn-text', tools);
+    this.fixButton.dataset.act = 'fix';
     this.fixButton.textContent = 'Fix';
     this.fixButton.title = 'Fix the separation: click any piece that does not belong to this jaw, and it moves to the other one';
     this.fixButton.hidden = true;
     this.fixButton.addEventListener('click', () => this.setFixing(!this.fixing));
     this.undoButton = child('button', 'pane-btn pane-btn-text', tools);
+    this.undoButton.dataset.act = 'undo';
     this.undoButton.textContent = 'Undo';
     this.undoButton.title = 'Take back the last piece moved (Ctrl+Z)';
     this.undoButton.hidden = true;
     this.undoButton.addEventListener('click', () => this.undoFix());
-    this.partSelect = child('select', 'pane-select', tools);
-    this.partSelect.title = 'Which part of the scan to show';
-    this.partSelect.hidden = true;
-    for (const [value, label] of [['all', 'Everything'], ['lower', 'Lower jaw'], ['upper', 'Upper jaw']]) {
-      const o = child('option', '', this.partSelect);
-      o.value = value;
-      o.textContent = label;
+    // One click shows the whole scan, or one jaw on its own.
+    this.partButtons = child('div', 'pane-seg', tools);
+    this.partButtons.hidden = true;
+    this.partButtons.setAttribute('role', 'group');
+    this.partButtons.setAttribute('aria-label', 'Which part of the scan to show');
+    const parts: [JawPart, string, string][] = [
+      ['all', 'All', 'Show the whole scan'],
+      ['upper', 'Upper', 'Show only the upper jaw and skull, with the implants in it'],
+      ['lower', 'Lower', 'Show only the lower jaw, with the implants in it'],
+    ];
+    for (const [value, label, hint] of parts) {
+      const b = child('button', 'pane-btn pane-btn-text', this.partButtons);
+      b.dataset.part = value;
+      b.textContent = label;
+      b.title = hint;
+      b.setAttribute('aria-pressed', String(value === 'all'));
+      b.addEventListener('click', (ev) => {
+        if (ev.detail > 0) b.blur();
+        this.setPart(value);
+      });
     }
-    this.partSelect.addEventListener('change', () => this.setPart(this.partSelect.value as JawPart));
     this.styleSelect = child('select', 'pane-select', tools);
     this.styleSelect.title = 'What to show';
     for (const [value, label] of [['bone', 'Bone'], ['skin', 'Skin'], ['dense', 'Teeth and metal'], ['xray', 'X-ray']]) {
@@ -179,6 +199,7 @@ export class Pane3D {
         if (ev.detail > 0) b.blur();
         this.yaw = yaw;
         this.pitch = pitch;
+        this.roll = 0;
         this.target = [0, 0, 0];
         this.changed();
       });
@@ -193,7 +214,8 @@ export class Pane3D {
     this.part = 'all';
     this.shown = null;
     this.fixing = false;
-    this.partSelect.value = 'all';
+    if (this.warm !== null) clearTimeout(this.warm);
+    this.warm = null;
     this.controls();
     this.renderer.setVolume(volume);
     if (volume) {
@@ -211,6 +233,7 @@ export class Pane3D {
   reset(): void {
     this.yaw = 20;
     this.pitch = 8;
+    this.roll = 0;
     this.distance = this.home;
     this.target = [0, 0, 0];
     this.shift = 0;
@@ -226,14 +249,71 @@ export class Pane3D {
   setPart(part: JawPart): void {
     if (!this.volume) return;
     this.part = part;
-    this.partSelect.value = part;
     if (part === 'all') this.fixing = false;
-    else if (!this.jaws.started) {
-      const where = this.host.jawWhere();
-      if (where) this.jaws.start(this.volume, where);
-      else this.part = this.partSelect.value = 'all';
-    }
+    else if (!this.separate()) this.part = 'all';
     this.jawsMoved();
+  }
+
+  /** Starts separating the jaws if that has not been started. False when it cannot be done for this scan. */
+  private separate(): boolean {
+    if (this.warm !== null) clearTimeout(this.warm);
+    this.warm = null;
+    if (this.jaws.started) return true;
+    const where = this.volume ? this.host.jawWhere() : null;
+    if (!where) return false;
+    this.jaws.start(this.volume!, where);
+    return true;
+  }
+
+  /**
+   * Which jaw an implant is in: 1 lower, 2 upper. Most of its length decides, by the part of the
+   * scan it runs through; out of bone altogether, or before the jaws are separated, its top does,
+   * by which side of the bite it is on.
+   */
+  private jawOf(im: Implant): 1 | 2 {
+    const mm = this.volume?.voxelMm;
+    let lower = 0;
+    let upper = 0;
+    if (mm && this.jaws.ready) {
+      for (let f = 0.15; f < 1; f += 0.1) {
+        const t = im.length * f;
+        const part = this.jaws.partAt(
+          Math.floor((im.top[0] + im.dir[0] * t) / mm[0]),
+          Math.floor((im.top[1] + im.dir[1] * t) / mm[1]),
+          Math.floor((im.top[2] + im.dir[2] * t) / mm[2]),
+        );
+        if (part === 1) lower++;
+        else if (part === 2) upper++;
+      }
+    }
+    return lower > upper ? 1 : upper > lower ? 2 : this.host.jawByHeight(im.top);
+  }
+
+  /**
+   * Turns the model to look straight down an implant's path of draw, at the implant, with only
+   * the implant's own jaw showing: the place where the screw channel comes out is then seen
+   * against the biting surfaces of that jaw. `path` points away from the implant (block space).
+   */
+  lookAlong(im: Implant, path: Vec3): void {
+    const v = this.volume;
+    if (!v) return;
+    const toPatient = (b: Vec3): Vec3 => add(add(scale(this.axes[0], b[0]), this.axes[1], b[1]), this.axes[2], b[2]);
+    const out = unit(toPatient(path));
+    // The camera sits out along the path. Straight up or down has no "level", so stop just short.
+    this.pitch = clamp((Math.asin(clamp(out[2], -1, 1)) * 180) / Math.PI, -89.5, 89.5);
+    this.yaw = (Math.atan2(out[0], -out[1]) * 180) / Math.PI;
+    this.roll = 0;
+    if (Math.abs(out[2]) > 0.7) {
+      // Seen from above or below, keep the picture the way the S and I buttons show it, with the
+      // patient's left on the right of the screen, whichever way the path leans.
+      const now = this.frame();
+      const want = unit(add([1, 0, 0], now.forward, -now.forward[0]));
+      this.roll = (Math.atan2(dot(want, now.up), dot(want, now.right)) * 180) / Math.PI;
+    }
+    this.target = toPatient(add(im.top, scale(v.sizeMm, 0.5), -1));
+    this.distance = Math.min(this.distance, 150);
+    this.setPart(this.jawOf(im) === 1 ? 'lower' : 'upper');
+    this.changed();
   }
 
   /** Turns on or off the mode in which a click on the model moves the piece under it to the other jaw. */
@@ -269,6 +349,7 @@ export class Pane3D {
     const ready = this.part !== 'all' && this.jaws.ready;
     this.fixButton.hidden = !ready;
     this.fixButton.setAttribute('aria-pressed', String(this.fixing));
+    for (const b of this.partButtons.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.part === this.part));
     this.undoButton.hidden = !(this.fixing && this.jaws.corrections > 0);
     this.el.classList.toggle('fixing', this.fixing);
   }
@@ -282,16 +363,26 @@ export class Pane3D {
 
   /** Camera position and unit axes in the block's millimetre space. */
   private camera(): { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3 } {
+    const { out, right, up, forward } = this.frame();
+    const centre = scale(this.volume!.sizeMm, 0.5);
+    const eye = add(centre, this.toBlock(add(this.target, out, this.distance)));
+    return { eye, right: this.toBlock(right), up: this.toBlock(up), forward: this.toBlock(forward) };
+  }
+
+  /** The camera's unit axes in patient space, and the direction from what it looks at to itself. */
+  private frame(): { out: Vec3; right: Vec3; up: Vec3; forward: Vec3 } {
     const y = (this.yaw * Math.PI) / 180;
     const p = (this.pitch * Math.PI) / 180;
     // Yaw 0 puts the camera in front of the face (patient anterior is -y), looking back at it.
     const out: Vec3 = [Math.sin(y) * Math.cos(p), -Math.cos(y) * Math.cos(p), Math.sin(p)];
     const forward = scale(out, -1);
-    const right = unit(cross(forward, [0, 0, 1]));
-    const up = cross(right, forward);
-    const centre = scale(this.volume!.sizeMm, 0.5);
-    const eye = add(centre, this.toBlock(add(this.target, out, this.distance)));
-    return { eye, right: this.toBlock(right), up: this.toBlock(up), forward: this.toBlock(forward) };
+    const level = unit(cross(forward, [0, 0, 1]));
+    const upright = cross(level, forward);
+    // Roll turns the picture about the line of sight. It is zero except after looking down a path.
+    const r = (this.roll * Math.PI) / 180;
+    const right = add(scale(level, Math.cos(r)), upright, Math.sin(r));
+    const up = add(scale(upright, Math.cos(r)), level, -Math.sin(r));
+    return { out, right, up, forward };
   }
 
   /** The style's opacity ramp, colour and mode, with the user's level adjustment applied. */
@@ -436,11 +527,7 @@ export class Pane3D {
   private panBy(dx: number, dy: number): void {
     // Move the target so the model follows the pointer at the depth of the target.
     const mmPerPx = (2 * this.distance * TAN_HALF) / this.rect.h;
-    const y = (this.yaw * Math.PI) / 180;
-    const p = (this.pitch * Math.PI) / 180;
-    const forward: Vec3 = [-Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), -Math.sin(p)];
-    const right = unit(cross(forward, [0, 0, 1]));
-    const up = cross(right, forward);
+    const { right, up } = this.frame();
     this.target = add(add(this.target, right, -dx * mmPerPx), up, dy * mmPerPx);
     this.nudge();
   }
@@ -534,8 +621,10 @@ export class Pane3D {
       d.y = y;
       d.travelled += Math.hypot(dx, dy);
       if (d.mode === 'rotate') {
-        this.yaw -= dx * 0.4;
-        this.pitch = clamp(this.pitch + dy * 0.4, -89, 89);
+        // With the picture rolled, the drag is read the way it looks on screen.
+        const r = (this.roll * Math.PI) / 180;
+        this.yaw -= (dx * Math.cos(r) + dy * Math.sin(r)) * 0.4;
+        this.pitch = clamp(this.pitch + (dy * Math.cos(r) - dx * Math.sin(r)) * 0.4, -89, 89);
         this.nudge();
       } else if (d.mode === 'pan') this.panBy(dx, dy);
       else if (d.mode === 'zoom') this.zoomBy(Math.exp(-dy * 0.01));
@@ -646,7 +735,15 @@ export class Pane3D {
           : `3D  ·  ${name}${this.jaws.busy ? '  ·  updating…' : ''}`;
     if (this.title.textContent !== title) this.title.textContent = title;
     const can = !!this.volume && this.host.hasJaws();
-    if (this.partSelect.hidden === can) this.partSelect.hidden = !can;
+    if (this.partButtons.hidden === can) this.partButtons.hidden = !can;
+    // The jaws are separated in the background soon after the 3D view first shows, so that the
+    // first press of Upper or Lower is as quick as the rest.
+    if (can && !this.jaws.started && this.warm === null && this.rect.w >= 2) {
+      this.warm = window.setTimeout(() => {
+        this.warm = null;
+        if (this.volume && !this.jaws.started) this.separate();
+      }, 400);
+    }
     this.onModel = [];
     if (!this.volume || this.rect.w < 2 || this.rect.h < 2) return;
     const c = this.camera();
@@ -680,11 +777,17 @@ export class Pane3D {
       }
     }
     // Implants are drawn over the model, so they show even where bone is in front of them.
+    const showing = this.part !== 'all' && this.jaws.ready ? (this.part === 'lower' ? 1 : 2) : 0;
     for (const im of this.host.implants()) {
+      // With one jaw showing, the implants in the other are hidden with it.
+      if (showing && !(im.chosen && this.host.aiming()) && this.jawOf(im.implant) !== showing) continue;
       const body = drawImplant3D(ctx, project, c.eye, im.implant, im.abutment, im.chosen, (p) => this.behindBone(p, c.eye));
       if (!body) continue;
       // The selected implant carries the round handle at its tip that tilts it, as on the slices.
-      const tip = im.chosen && !this.host.aiming() ? project(tipOf(im.implant)) : null;
+      // Seen end on, the handle would only cover the place the path comes out, so it is left off.
+      const top = project(im.implant.top);
+      const end = im.chosen && !this.host.aiming() ? project(tipOf(im.implant)) : null;
+      const tip = end && top && Math.hypot(end[0] - top[0], end[1] - top[1]) > HANDLE_PX * 1.5 ? end : null;
       if (tip) Implants.drawHandle(ctx, tip[0], tip[1]);
       this.onModel.push({ implant: im.implant, body, tip });
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
