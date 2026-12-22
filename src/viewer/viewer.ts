@@ -301,7 +301,7 @@ export class Viewer {
     },
     pointerMove: (view, x, y) => (this.nerve.active() ? this.nerve.pointerMove(view, x, y) : this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
     pointerUp: (view) => (this.nerve.active() ? this.nerve.pointerUp() : this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
-    hover: (view, x, y, reach) => (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
+    hover: (view, x, y, reach) => (this.tool === 'nerve' ? this.nerve.hover(view, x, y, reach) : null) ?? (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
       this.sinus.draw(ctx, view);
       this.nerve.draw(ctx, view, this.nerveGapShown());
@@ -389,6 +389,8 @@ export class Viewer {
         if (this.pano) this.nerve.dragPano(this.pano.toVoxel(col, row));
       },
       nerveRelease: () => this.nerve.pointerUp(),
+      nerveHover: (id, handle, step) => this.nerve.hoverPano(id, handle, step),
+      nerveRemove: (id, handle) => this.nerve.removePano(id, handle),
       implants: () => this.implantEnds(),
       implantPress: (id, part, col, row) => {
         if (id === null || part === null || this.implants.placing()) {
@@ -960,9 +962,10 @@ export class Viewer {
     if (this.nerve.status.confirmed) this.setTool('crosshair');
   }
 
-  /** Starts or stops drawing a canal the viewer did not find. */
+  /** Clears a side's canal for the user to draw it themselves on the panoramic; or stops taking their clicks as its points. */
   drawNerve(on: boolean): void {
-    this.nerve.setDrawing(on);
+    if (on) this.nerve.redraw();
+    else this.nerve.setDrawing(false);
   }
 
   clearNerves(): void {
@@ -975,6 +978,8 @@ export class Viewer {
     const plane = this.pane3d.jaws.plane;
     if (!this.vol || !this.vol3d || !where || !plane) return;
     const jaws = this.pane3d.jaws;
+    // The panoramic shows the patient's right on its left.
+    this.nerve.sideName = (voxel) => (this.pano && this.pano.fromVoxel(voxel).col < this.pano.width / 2 ? 'right' : 'left');
     this.nerve.start(this.vol, this.vol3d, where, plane, unitToValue(this.vol3d.levels.bone + 0.015), (i, j, k) => jaws.partAt(i, j, k) === 1);
   }
 
@@ -1010,6 +1015,8 @@ export class Viewer {
 
   /** Deletes the selected measurement or implant. Returns false when nothing was selected. */
   removeSelectedMeasurement(): boolean {
+    // With the Nerve tool in hand it is the canal's point last touched that goes.
+    if (this.tool === 'nerve') return this.nerve.remove();
     if (this.implants.selected !== null) {
       this.implants.remove(this.implants.selected);
       return true;
@@ -1256,6 +1263,7 @@ export class Viewer {
    * otherwise the last change to an implant. Returns false when there is nothing to take back.
    */
   undo(): boolean {
+    if (this.tool === 'nerve') return this.nerve.undo();
     if (this.pane3d.fixing) return this.pane3d.undoFix();
     this.closeSizeMenu();
     return this.implants.undo();

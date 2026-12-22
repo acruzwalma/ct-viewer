@@ -47,6 +47,8 @@ export interface NerveBlock {
 export interface NerveRetrace {
   type: 'retrace';
   side: number;
+  /** True when the user is drawing this canal themselves: the line then runs through their points alone, however far apart. */
+  own?: boolean;
   /**
    * The user's points, four numbers each: s, h, d and what the point is (0 a point on the canal,
    * 1 its front end, 2 its back end). A d under 0 means the depth across the jaw was not given
@@ -74,6 +76,10 @@ const RISE = 4;
 const DRIFT = 2;
 /** A place that does not look like canal costs at most this. */
 const WORST = 6;
+/** Each cell the line is off a point of the user's, at that point's step, costs this. */
+const PIN = 30;
+/** Between two of the user's points no further apart than this (mm) the line is a smooth curve from one to the other, and the networks have no say. */
+const STRAIGHT_MM = 15;
 /** A lingula is believed only this far (mm) or more behind the line's start. */
 const SHORTEST_MM = 20;
 
@@ -370,7 +376,7 @@ function prepare(b: NerveBlock): Kept | null {
   return { ns, nh, nd, cheek, ms, mh, md, steps, score, cost, foramen: bestOf(tip, n.sureForamen), lingula: bestOf(back, n.sureLingula) };
 }
 
-function trace(k: Kept, anchors: number[], side: number, started: number): NerveTrace {
+function trace(k: Kept, anchors: number[], side: number, started: number, byHand: boolean): NerveTrace {
   const n = nets!;
   const { ns, nd, mh, md, steps, cost, score } = k;
   const slice = mh * md;
@@ -402,8 +408,10 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
   const own = (e: number, h: number, d: number): number => {
     const pin = pins.get(e);
     if (pin) {
-      if (pin.d < 0) return Math.abs(h - pin.h) <= 1 ? cost[d + md * h + slice * e] - 50 : 1e6;
-      return Math.abs(h - pin.h) <= 1 && Math.abs(d - pin.d) <= 1 ? -50 : 1e6;
+      // At the user's point, or as near to it as the line can get: never refused, only dearer the further off.
+      const offH = Math.max(0, Math.abs(h - pin.h) - 1);
+      if (pin.d < 0) return cost[d + md * h + slice * e] - 50 + PIN * offH;
+      return -50 + PIN * (offH + Math.max(0, Math.abs(d - pin.d) - 1));
     }
     if (e === e0 && foramen) return cost[d + md * h + slice * e] + (Math.abs(h - foramen[1]) <= 3 && Math.abs(d - foramen[2]) <= 3 ? 0 : 50);
     return cost[d + md * h + slice * e];
@@ -544,6 +552,34 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
       exact[2 * s + 1] += offD * w;
     }
   }
+  // Between two of the user's points that lie close together the line is theirs, not the networks':
+  // a smooth curve from the one to the other, leaning the way its neighbours on either side do.
+  // (Where the networks are wrong for a long way, as about a lesion, a canal is put down by a row
+  // of points; nothing must pull it off them.)
+  const mine = [...pins.values()].map((pin) => Math.min(ns - 1, Math.max(0, Math.round(pin.s)))).sort((p, q) => p - q);
+  const lo = Math.max(0, Math.min(ns - 1, Math.round((e0 + first) * stride * 2 + 0.5)));
+  const hi = Math.max(0, Math.min(ns - 1, Math.round((e0 + Math.max(first, last)) * stride * 2 + 0.5)));
+  const fixed = Float32Array.from(exact);
+  for (let i = 1; i < mine.length; i++) {
+    const a = mine[i - 1];
+    const b = mine[i];
+    if (b - a < 2 || (!byHand && (b - a) * 0.3 > STRAIGHT_MM)) continue;
+    // The neighbours: the user's next point either way, or the line itself as far off again.
+    const before = i >= 2 ? mine[i - 2] : Math.max(lo, a - (b - a));
+    const after = i + 1 < mine.length ? mine[i + 1] : Math.min(hi, b + (b - a));
+    for (const c of [0, 1]) {
+      const ya = fixed[2 * a + c];
+      const yb = fixed[2 * b + c];
+      const ta = before < a ? (yb - fixed[2 * before + c]) / (b - before) : (yb - ya) / (b - a);
+      const tb = after > b ? (fixed[2 * after + c] - ya) / (after - a) : (yb - ya) / (b - a);
+      for (let s = a + 1; s < b; s++) {
+        const f = (s - a) / (b - a);
+        const f2 = f * f;
+        const f3 = f2 * f;
+        exact[2 * s + c] = (2 * f3 - 3 * f2 + 1) * ya + (f3 - 2 * f2 + f) * (b - a) * ta + (-2 * f3 + 3 * f2) * yb + (f3 - f2) * (b - a) * tb;
+      }
+    }
+  }
   for (let s = 0; s < ns; s++) {
     line[2 * s] = Math.min(k.nh - 1, Math.max(0, Math.round(exact[2 * s])));
     line[2 * s + 1] = Math.min(nd - 1, Math.max(0, Math.round(exact[2 * s + 1])));
@@ -570,6 +606,6 @@ self.onmessage = (e: MessageEvent<NerveBlock | NerveRetrace>) => {
     (self as unknown as Worker).postMessage(none, [none.line.buffer, none.clear.buffer]);
     return;
   }
-  const answer = trace(k, m.anchors, m.side, started);
+  const answer = trace(k, m.anchors, m.side, started, m.type === 'retrace' && !!m.own);
   (self as unknown as Worker).postMessage(answer, [answer.line.buffer, answer.clear.buffer]);
 };

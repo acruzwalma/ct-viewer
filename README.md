@@ -83,13 +83,22 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   is the cheapest unbroken one through the second network's answer, begun at the foramen and
   ended at the lingula. The networks were learned from cone-beam scans in which clinicians had
   marked the canals in three dimensions (see Credits). Nothing is drawn until Nerve is clicked.
-  Then both canals appear in amber, dashed, at their own width (3 mm), with round handles: the two
-  ends and a few between. Dragging a handle, or the canal itself, on the panoramic moves it there
-  and the line is found again through it at once (the depth across the jaw is left to the
-  networks); dragging its ring in a cross-section sets the depth too; dragging an end handle moves
-  where the canal starts or stops. “Back to proposal” forgets the changes. A side with no canal
-  found offers “Draw canal”: clicks along the canal on the panoramic, from the mental foramen to
-  the lingula, put it down. Confirm, one button for both sides, makes the canals the user's: green,
+  Then both canals appear in amber, dashed, at their own width (3 mm), with handles: a diamond at
+  each end (the mental foramen and the lingula) and round ones between. The pointer shows what a
+  press will do: over a point it becomes a hand and the point grows (it will be moved); over the
+  canal away from any point a faint “+” appears (a point will be added). A press within 3 mm of
+  one of the user's points takes that point, so points do not pile up. Dragging on the panoramic
+  moves a point along the jaw and in height, and leaves its depth to the networks; dragging in a
+  cross-section sets height and depth (an end keeps its place along the jaw there, and is moved
+  along it on the panoramic). The user's points always win: the line passes through each of them
+  however steep that makes it, between two of them less than 15 mm apart it is a smooth curve of
+  their own with no say for the networks, and a point dragged past an end carries the canal on to
+  it. Delete, or a right-click on the panoramic, removes the point last touched; Ctrl+Z takes back
+  the last change. “Redraw”, for the side last touched, clears that canal to be put down by
+  clicks along it on the panoramic, from the mental foramen to the lingula (the line then follows
+  those points alone), which is the quick way where a lesion has thrown the proposal off; “Back
+  to proposal” gives that side its proposal back.
+  Confirm, one button for both sides, makes the canals the user's: green,
   solid, locked, and measured. Only then does an implant near one say “nerve 2.4 mm” in the list
   (red under 2 mm, or how far it is into the canal), with a line from the selected implant to the
   canal where a view holds both ends. Clicking Nerve again makes them amber and changeable once

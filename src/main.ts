@@ -110,18 +110,22 @@ try {
     },
     onNerve(status) {
       const text = $('nerve-text');
+      const side = status.side ? ` ${status.side} side` : '';
       text.textContent = status.busy
         ? 'Looking for the nerve canals…'
         : status.drawing
-          ? 'Click along the canal on the panoramic, from the mental foramen to the lingula. A point can be dragged.'
+          ? 'Click along the canal on the panoramic, from the mental foramen to the lingula; then set its depth in the cross-sections.'
           : status.canals
-            ? `${status.missing ? 'One canal found. ' : ''}Drag a handle, or the canal itself, until it lies right: on the panoramic, or its ring in a cross-section. Then Confirm.`
+            ? `${status.missing ? 'One canal found. ' : ''}Drag a point, or the canal where there is none (the cursor shows a +), until it lies right. Then Confirm.`
             : 'No canal was found in this scan.';
       const draw = $('nerve-draw') as HTMLButtonElement;
-      draw.hidden = status.busy || !status.missing;
-      draw.textContent = status.drawing ? 'Stop drawing' : 'Draw canal';
+      draw.hidden = status.busy;
+      draw.textContent = status.drawing ? 'Stop drawing' : status.missing && !status.side ? 'Draw canal' : `Redraw${side}`;
+      draw.title = status.drawing ? 'Stop putting points down with each click on the panoramic' : 'Clear this canal and put it down yourself: click along it on the panoramic, from the mental foramen to the lingula';
       draw.setAttribute('aria-pressed', String(status.drawing));
-      ($('nerve-clear') as HTMLButtonElement).hidden = !status.changed;
+      const clear = $('nerve-clear') as HTMLButtonElement;
+      clear.hidden = !status.changed;
+      clear.textContent = `Back to proposal${status.side ? `: ${status.side}` : ''}`;
       ($('nerve-confirm') as HTMLButtonElement).hidden = status.busy || !status.canals;
       nerveDrawing = status.drawing;
     },
@@ -184,7 +188,7 @@ window.setTimeout(() => {
 // ---- the tip line -----------------------------------------------------------------------
 
 const TOOL_TIPS: Record<Tool, string> = {
-  nerve: 'Drag a handle or the canal on the panoramic, or its ring in a cross-section  ·  Confirm when it lies right  ·  click elsewhere to move the views',
+  nerve: 'Drag a point; drag the canal to add one  ·  diamonds are its two ends  ·  Delete or right-click removes a point  ·  Ctrl+Z undoes  ·  click elsewhere to move the views',
   crosshair: 'Click to move all views  ·  wheel scrolls slices  ·  right-drag changes brightness  ·  double-click enlarges a view',
   ruler: 'Click one point, then the other  ·  or drag between them  ·  the magnifier shows the exact spot',
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',

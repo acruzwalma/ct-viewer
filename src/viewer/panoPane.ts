@@ -2,7 +2,7 @@
 // links it to the three slice views (click a tooth to bring every view to it).
 
 import { SINUS_COLOR } from './sinus';
-import { CANAL_MM, NERVE_COLOR, NERVE_SET_COLOR, type NerveLine } from './nerve';
+import { CANAL_MM, NERVE_COLOR, NERVE_SET_COLOR, drawGhost, drawHandle, type NerveLine } from './nerve';
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
 import { ABUTMENT_COLOR, IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
@@ -19,6 +19,10 @@ export interface PanoHost {
   nervePress(id: number, handle: number, step: number, col: number, row: number): boolean;
   nerveDrag(col: number, row: number): void;
   nerveRelease(): void;
+  /** The pointer is over that handle, or the canal at that step, or neither (id -1), with no button down: the cursor that says what a press would do. */
+  nerveHover(id: number, handle: number, step: number): string | null;
+  /** A right-click on a handle: removes it, if it is a point of the user's. True when it was. */
+  nerveRemove(id: number, handle: number): boolean;
   /** The floor of each sinus as places of the scan (voxels); empty when there is none to draw. */
   sinusFloor(): Vec3[][];
   /** The tool selected on the rail, by name. */
@@ -260,7 +264,7 @@ export class PanoPane {
     const nerves = this.host.nerves();
     for (const nerve of nerves) {
       for (let h = 0; h < nerve.handles.length; h++) {
-        const p = im.fromVoxel(nerve.handles[h]);
+        const p = im.fromVoxel(nerve.handles[h].voxel);
         const [hx, hy] = this.toScreen(p.col * im.mmPerCol, p.row * im.mmPerRow);
         if (Math.hypot(hx - x, hy - y) <= 11) return { id: nerve.id, handle: h, step: -1 };
       }
@@ -306,6 +310,15 @@ export class PanoPane {
       if (ev.button === 1 || ev.shiftKey) mode = 'pan';
       else if (ev.button === 2) mode = 'window';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
+      if (tool === 'nerve' && ev.button === 2) {
+        // A right-click on one of the user's points removes it.
+        const hit = this.nerveAt(x, y);
+        if (hit && hit.handle >= 0 && this.host.nerveRemove(hit.id, hit.handle)) {
+          this.pointers.delete(ev.pointerId);
+          ev.preventDefault();
+          return;
+        }
+      }
       if (mode === 'navigate' && tool === 'nerve') {
         // With the Nerve tool a handle or the canal itself is taken in hand, or a point of a canal being drawn is put down.
         const hit = this.nerveAt(x, y);
@@ -344,8 +357,12 @@ export class PanoPane {
       if (!this.drag && !this.pinch && ev.pointerType !== 'touch') {
         const [col, row] = this.spot(x, y);
         const hit = onControl(ev) || this.host.implantHover(col, row) ? null : this.implantAt(x, y);
-        const nerve = !onControl(ev) && this.host.tool() === 'nerve' && this.nerveAt(x, y);
-        e.style.cursor = nerve ? 'grab' : hit ? (hit.part === 'tip' ? TURN_CURSOR : 'move') : '';
+        let nerve: string | null = null;
+        if (this.host.tool() === 'nerve') {
+          const at = onControl(ev) ? null : this.nerveAt(x, y);
+          nerve = this.host.nerveHover(at?.id ?? -1, at?.handle ?? -1, at?.step ?? -1);
+        }
+        e.style.cursor = nerve ?? (hit ? (hit.part === 'tip' ? TURN_CURSOR : 'move') : '');
       }
       if (this.pinch && this.pointers.size >= 2) {
         const [a, b] = [...this.pointers.values()];
@@ -587,19 +604,15 @@ export class PanoPane {
         ctx.stroke(edges);
         ctx.setLineDash([]);
       }
-      for (const voxel of nerve.handles) {
-        const p = im.fromVoxel(voxel);
+      // Its handles: round for a point on the canal, a diamond for an end; and where a press would add a point.
+      for (const h of nerve.handles) {
+        const p = im.fromVoxel(h.voxel);
         const [x, y] = this.toScreen(p.col * im.mmPerCol, p.row * im.mmPerRow);
-        ctx.beginPath();
-        ctx.arc(x, y, 6, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.lineWidth = 4.5;
-        ctx.stroke();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
+        drawHandle(ctx, x, y, color, h.end, h.hot, h.chosen);
+      }
+      if (nerve.ghost) {
+        const p = im.fromVoxel(nerve.ghost);
+        drawGhost(ctx, ...this.toScreen(p.col * im.mmPerCol, p.row * im.mmPerRow), color);
       }
     }
     const sections = this.host.sections();
