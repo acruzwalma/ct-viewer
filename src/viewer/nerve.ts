@@ -6,6 +6,7 @@
 // and measured against implants. Opening the tool again makes them amber and changeable again.
 
 import NerveWorker from './nerve.worker?worker&inline';
+import { interacting } from '../pace';
 import type { NerveBlock, NerveRetrace, NerveTrace } from './nerve.worker';
 import type { JawWhere, OcclusalPlane } from './jaws.worker';
 import type { Volume3D } from './volume3d';
@@ -164,7 +165,9 @@ export class Nerve {
     if (!sides.length) return;
     this.sides = sides;
     this.busy = true;
-    const workers = (this.workers = sides.map(() => new NerveWorker()));
+    // A worker for each side where the computer has cores to spare; on a small one, one worker for both, so that the views keep theirs.
+    const spare = (navigator.hardwareConcurrency || 4) > 2;
+    const workers = (this.workers = sides.slice(0, spare ? sides.length : 1).map(() => new NerveWorker()));
     for (const worker of workers) {
       worker.onmessage = (e: MessageEvent<NerveTrace>) => {
         if (workers !== this.workers) return;
@@ -178,12 +181,17 @@ export class Nerve {
     let jaw = new Uint8Array(values.length);
     const some = () => {
       this.timer = null;
+      // Not while the user is scrolling or dragging: this can wait, and the views cannot.
+      if (interacting()) {
+        this.timer = window.setTimeout(some, 80);
+        return;
+      }
       const s = sides[side];
       const until = performance.now() + 5;
       while (step < s.ns && performance.now() < until) this.fill(s, step++, values, jaw, inLowerJaw);
       if (step >= s.ns) {
         const block: NerveBlock = { type: 'block', side, ns: s.ns, nh: s.nh, nd: s.nd, step: STEP, values, jaw, bone, from: ALONG[0], cheek: s.cheek, floor: HEIGHT[0], anchors: [] };
-        workers[side].postMessage(block, [values.buffer, jaw.buffer]);
+        workers[side % workers.length].postMessage(block, [values.buffer, jaw.buffer]);
         side++;
         step = 0;
         if (side >= sides.length) return;
@@ -455,7 +463,7 @@ export class Nerve {
   /** Asks for a side's line again, through the user's points. One at a time: a change made meanwhile is sent when the answer is back. */
   private retrace(index: number): void {
     const side = this.sides[index];
-    const worker = this.workers[index];
+    const worker = this.workers[index % Math.max(1, this.workers.length)];
     if (!side || !worker) return;
     if (side.waiting) {
       side.stale = true;

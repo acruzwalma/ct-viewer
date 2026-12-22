@@ -57,6 +57,12 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   starts on paint rubs out the paint under the brush, and Ctrl+Z or Undo takes a stroke or a
   change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
+- What is got ready after a scan appears, and in what order: the panoramic, then the 3D copy,
+  then the jaws, the sinuses and the nerve canals. The first two are made on the page's own
+  thread in pieces of about 10 ms, shorter and further apart while the user is scrolling or
+  dragging, so the slices stay smooth meanwhile; a view the user switches to is made ahead of
+  the other; and the nerve canals' preparation waits while the user is busy. (On a computer with
+  two cores or fewer the two nerve canals share one worker.)
 - A scan opens at its middle height; a moment later the views go to the occlusal plane instead
   (first to the panoramic's quick estimate of the bite, then to the plane fitted when the jaws
   are separated; not if the user has moved the height themselves), so that the cross-sections

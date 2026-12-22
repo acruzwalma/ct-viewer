@@ -4,6 +4,7 @@
 // Everything here works in a "canonical" grid that always runs patient-left (+X), posterior
 // (+Y) and superior (+Z), whatever order and direction the scanner stored its slices in.
 
+import { pacer, type Pacer } from './pace';
 import { panePlanes, type Vec3, type Volume } from './volume';
 
 export type SlabPreset = 'thin' | 'standard' | 'thick';
@@ -261,7 +262,7 @@ for (let a = -138; a <= 138.001; a += 1.5) RAY_ANGLES.push((a * Math.PI) / 180);
  *    one level at a time, each column moving sideways to stay on the bone it finds nearby.
  * 3. Smoothing the result into the offset field the image is sampled through.
  */
-function findArch(vol: Volume, g: Grid): Arch {
+async function findArch(vol: Volume, g: Grid, pace: Pacer): Promise<Arch> {
   const d = vol.data;
   const [nX, nY, nZ] = g.n;
   const [spX, spY, spZ] = g.sp;
@@ -675,22 +676,26 @@ function findArch(vol: Volume, g: Grid): Arch {
     }
     return gaussian(row, 3 / (colStride * colMm));
   };
-  const sweep = (from: number, to: number, stepBy: number) => {
+  const sweep = async (from: number, to: number, stepBy: number) => {
     held.fill(0);
     let prev: Float64Array = Float64Array.from(field.subarray(from * tracked, (from + 1) * tracked));
     for (let k = from + stepBy; stepBy > 0 ? k <= to : k >= to; k += stepBy) {
       prev = settle(k, prev);
       field.set(prev, k * tracked);
+      if (pace.due()) await pace.rest();
     }
   };
+  // (The seed has just been found, which is a piece of work in itself.)
+  await pace.rest();
   if (seedLow === seedHigh) {
     // A single starting curve came from a tall projection; settle it at its own height first.
     let start: Float64Array = Float64Array.from(field.subarray(seedLow * tracked, (seedLow + 1) * tracked));
     for (let pass = 0; pass < 5; pass++) start = settle(seedLow, start);
     field.set(start, seedLow * tracked);
   }
-  sweep(seedLow, 0, -1);
-  sweep(seedHigh, levels - 1, 1);
+  await sweep(seedLow, 0, -1);
+  await sweep(seedHigh, levels - 1, 1);
+  await pace.rest();
 
   // ---- step 3: smooth along the height so the slab leans without kinks ----------------------
   const column = new Float64Array(levels);
@@ -733,9 +738,10 @@ const archCache = new WeakMap<Volume, Arch>();
  */
 export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (fraction: number) => void): Promise<Panorama> {
   const g = grid(vol);
+  const pace = pacer('pano');
   let arch = archCache.get(vol);
   if (!arch) {
-    arch = findArch(vol, g);
+    arch = await findArch(vol, g, pace);
     archCache.set(vol, arch);
   }
   const a = arch;
@@ -810,7 +816,6 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   const out = new Int16Array(n * rows);
   const dX = g.step[0];
   const dY = g.step[1];
-  let lastPause = performance.now();
   for (let z = zTop; z >= zBottom; z--) {
     fillTable((z + 0.5) * spZ);
     const sliceBase = g.base + z * g.step[2];
@@ -825,12 +830,12 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       }
       out[row + i] = Math.round(acc);
     }
-    if (performance.now() - lastPause > 40) {
+    if (pace.due()) {
       onProgress((zTop - z) / rows);
-      await new Promise((resolve) => setTimeout(resolve));
-      lastPause = performance.now();
+      await pace.rest();
     }
   }
+  await pace.rest();
   sharpen(out, n, rows, SHARPEN_MM / a.colMm, SHARPEN_MM / spZ, SHARPEN_AMOUNT);
   onProgress(1);
 

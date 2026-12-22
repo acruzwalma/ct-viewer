@@ -10,6 +10,7 @@ import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef,
 import { Sinus } from './sinus';
 import { unitToValue } from './volume3d';
 import { Nerve, type NerveGap, type NerveStatus } from './nerve';
+import { hurry } from '../pace';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
@@ -1821,8 +1822,10 @@ export class Viewer {
    * switching to either is immediate. Failures are kept for when the view is asked for.
    */
   async prepareViews(): Promise<void> {
-    await this.prepare3D().catch(() => {});
+    // The panoramic first: it is the quicker of the two, and neither needs the other. (A view the
+    // user switches to meanwhile is hurried past whichever is being made: see setView.)
     await this.preparePano().catch(() => {});
+    await this.prepare3D().catch(() => {});
     // With both in hand the jaws can be separated, in the background; the sinuses follow from that.
     this.pane3d.jaws.onPlane = () => {
       this.toOcclusal();
@@ -1865,9 +1868,17 @@ export class Viewer {
 
   /** Switches between the slice views, the panoramic and the 3D view. */
   async setView(mode: ViewMode, onProgress: (fraction: number | null) => void): Promise<void> {
-    if (mode === 'three') await this.show3D(true, onProgress);
-    else if (mode === 'pano') await this.showPanoramic(true, onProgress);
-    else {
+    // The view the user has asked for is made ahead of anything else still being made.
+    const job = mode === 'three' ? '3d' : mode === 'pano' ? 'pano' : null;
+    if (job) {
+      hurry(job, true);
+      try {
+        if (mode === 'three') await this.show3D(true, onProgress);
+        else await this.showPanoramic(true, onProgress);
+      } finally {
+        hurry(job, false);
+      }
+    } else {
       this.panoOn = this.panoMax = this.sectionsMax = this.threeOn = this.threeMax = false;
       this.maximised = null;
       this.applyLayout();

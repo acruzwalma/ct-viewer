@@ -6,6 +6,7 @@
 // The picture is drawn into an off-screen buffer and only redrawn when the view changes, so
 // the slice views stay quick while it is on screen.
 
+import { pacer } from '../pace';
 import type { Vec3, Volume } from '../volume';
 
 /** Values are squeezed into 0..255 from this range; 16 units per step is ample for surfaces. */
@@ -77,7 +78,7 @@ export async function buildVolume3D(vol: Volume, onProgress: (fraction: number) 
   const row = new Int32Array(mi);
   const scale = 255 / (VALUE_RANGE * f * f * f);
   const hist = new Float64Array(256);
-  let paused = performance.now();
+  const pace = pacer('3d');
   let o = 0;
   for (let z = 0; z < mk; z++) {
     for (let y = 0; y < mj; y++) {
@@ -100,10 +101,9 @@ export async function buildVolume3D(vol: Volume, onProgress: (fraction: number) 
         hist[b]++;
       }
     }
-    if (performance.now() - paused > 40) {
+    if (pace.due()) {
       onProgress((z + 1) / mk);
-      await new Promise((resolve) => setTimeout(resolve));
-      paused = performance.now();
+      await pace.rest();
     }
   }
   onProgress(1);
