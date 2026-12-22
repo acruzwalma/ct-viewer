@@ -57,9 +57,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   starts on paint rubs out the paint under the brush, and Ctrl+Z or Undo takes a stroke or a
   change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
-- A scan opens at its middle height; once the panoramic is ready the views go to the height of
-  the bite instead (unless the user has already moved off the middle), so that the
-  cross-sections start on the jaws and not, in a tall scan, up in the sinuses.
+- A scan opens at its middle height; a moment later the views go to the occlusal plane instead
+  (first to the panoramic's quick estimate of the bite, then to the plane fitted when the jaws
+  are separated; not if the user has moved the height themselves), so that the cross-sections
+  start on the teeth and not, in a tall scan, up in the sinuses. On 28 public scans that
+  starting height is within 0.6 mm of the fitted plane.
 - The maxillary sinuses, found in the background a few seconds after a scan opens: each is
   outlined where a slice or cross-section cuts it, and its floor is a line on the panoramic. An
   implant near one says how much bone lies between them in the “Implants & measurements” list

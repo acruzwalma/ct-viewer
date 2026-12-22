@@ -183,6 +183,8 @@ export class Viewer {
   private pano: Panorama | null = null;
   private panoOn = false;
   private panoMax = false;
+  /** The height the viewer itself last put the views at (the bite, then the occlusal plane), so that it only moves them again if the user has not. */
+  private autoHeight: number | null = null;
   private panoProgress: (fraction: number | null) => void = () => {};
   private sectionPane!: SectionPane;
   private sectionsMax = false;
@@ -649,6 +651,7 @@ export class Viewer {
       p.plane.labels.forEach((letter, i) => (p.edge[i].textContent = vol.orientationKnown ? letter : ''));
     }
     this.cross = [vol.dims[0] >> 1, vol.dims[1] >> 1, vol.dims[2] >> 1];
+    this.autoHeight = null;
     this.defaultWindow = window;
     this.setWindow(window[0], window[1]);
     this.invalidate();
@@ -1810,12 +1813,37 @@ export class Viewer {
     await this.preparePano().catch(() => {});
     // With both in hand the jaws can be separated, in the background; the sinuses follow from that.
     this.pane3d.jaws.onPlane = () => {
+      this.toOcclusal();
       // One after the other with a pause between, so that starting them never holds the page up for long.
       const scan = this.vol;
       window.setTimeout(() => scan === this.vol && this.findSinuses(), 150);
       window.setTimeout(() => scan === this.vol && this.findNerves(), 900);
     };
     this.pane3d.separate();
+  }
+
+  /**
+   * Puts the views at the height of the occlusal plane, where the cross-sections stand on the jaw
+   * curve: the panoramic's estimate of the bite, which they were at until now, can be a centimetre
+   * off, or worse. Not if the user has moved the height themselves in the meantime.
+   */
+  private toOcclusal(): void {
+    const vol = this.vol;
+    const pano = this.pano;
+    const plane = this.pane3d.jaws.plane;
+    if (!vol || !pano || !plane) return;
+    const w = this.panes[0].plane!.w;
+    if (this.cross[w] !== (this.autoHeight ?? vol.dims[w] >> 1) || Math.abs(plane.normal[w]) < 0.2) return;
+    const at = pano.fromVoxel(this.cross);
+    const on = pano.toVoxel(at.col, at.row);
+    // The plane is kept in millimetres of the scan, measured to the middle of a voxel.
+    const mm = (a: number) => (on[a] + 0.5) * vol.spacing[a];
+    const [u, v] = [0, 1, 2].filter((a) => a !== w);
+    const level = plane.point[w] - (plane.normal[u] * (mm(u) - plane.point[u]) + plane.normal[v] * (mm(v) - plane.point[v])) / plane.normal[w];
+    const next: Vec3 = [...this.cross];
+    next[w] = Math.round(level / vol.spacing[w] - 0.5);
+    this.moveCross(next);
+    this.autoHeight = this.cross[w];
   }
 
   /** Which main view is showing. */
@@ -1881,12 +1909,14 @@ export class Viewer {
       this.sectionPane.setPanorama(image);
       // A scan opens at its middle height, which in a tall one is far above the teeth: the
       // cross-sections would then show sinus, not jaw. Unless the user has already moved off
-      // that height, the views go to the height of the bite.
+      // that height, the views go to the panoramic's own estimate of the bite; and from there to
+      // the occlusal plane, once the jaws have been separated and it is known (see toOcclusal).
       const w = this.panes[0].plane!.w;
       if (this.cross[w] === vol.dims[w] >> 1) {
         const next: Vec3 = [...this.cross];
         next[w] = image.biteSlice;
         this.moveCross(next);
+        this.autoHeight = this.cross[w];
       }
     } finally {
       this.panoProgress(null);
