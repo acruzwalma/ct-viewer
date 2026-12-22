@@ -4,10 +4,16 @@
 // bone round it, running from end to end.
 //
 //   1. The inside of the jaw: its bone, closed up and filled, with the outer layer taken off.
-//   2. How tube-like each place is: bright round about and dark within, at two sizes of tube,
-//      after smoothing along the jaw so that only tubes running that way keep their contrast.
+//   2. How much each place looks like the canal: a dark middle with a white line of wall close
+//      above it and another close below (the two lines a panoramic shows), and better still with
+//      wall to either side as well. This is after smoothing along the jaw, so that only what runs
+//      that way keeps its contrast. Places high in the body of the jaw, where the roots are, count
+//      for less.
 //   3. The best line through the block: one place for each step along the jaw, never moving far
-//      from one step to the next, passing through every point the user has clicked.
+//      from one step to the next (the nerve does not jump about), passing through every point the
+//      user has clicked.
+//   4. The mental foramen, where the canal leaves the bone near the premolars: a gap in the
+//      outer wall of the jaw beside the line. The canal ends there.
 //
 // It stays alive after the first trace, so a click is answered by step 3 alone.
 
@@ -24,6 +30,9 @@ export interface NerveBlock {
   jaw: Uint8Array;
   /** The level of bone in the scan's own values. */
   bone: number;
+  /** How far round the jaw the first step is (mm from the front), and which way across is towards the cheek (+1 or -1). */
+  from: number;
+  cheek: number;
   anchors: number[];
 }
 
@@ -40,12 +49,23 @@ export interface NerveTrace {
   line: Int16Array;
   /** For each step: 1 where a clear tube lies under the line. */
   clear: Uint8Array;
+  /** The step at which the canal leaves the bone (the mental foramen) and the height there, or null when none was found. */
+  foramen: [number, number] | null;
   ms: number;
 }
 
 /** The line may move this many samples up or down, and across, from one step to the next; each sample moved costs this. */
 const SLOPE = 2;
-const BEND = 0.05;
+const DRIFT = 1;
+const BEND = 0.12;
+/** The walls of the canal are looked for this far (mm) from its middle. */
+const WALL = [1.2, 1.6, 2.0, 2.4];
+/** In the body of the jaw (up to BODY mm round from the front, fading out over the next 10), the canal keeps to the lower part: above this share of the jaw's height a place counts for less, by up to HIGH. */
+const BODY = 52;
+const LOW_PART = 0.6;
+const HIGH = 1.5;
+/** The mental foramen is looked for between these distances (mm) round from the front. */
+const FORAMEN = [17, 38];
 
 interface Kept {
   ns: number;
@@ -55,6 +75,12 @@ interface Kept {
   cost: Float32Array;
   /** At or under this cost, a clear tube. */
   clearAt: number;
+  /** The block lightly smoothed across the jaw only, the level of bone, and the two things the page said about it. */
+  plain: Float32Array;
+  bone: number;
+  step: number;
+  from: number;
+  cheek: number;
 }
 
 const kept = new Map<number, Kept>();
@@ -154,30 +180,68 @@ function prepare(b: NerveBlock): Kept {
   const spare = new Float32Array(N);
   const smooth = values.slice();
   blur(smooth, spare, alongS, ns, slice, 2.0 / step);
-  const blurred = (mm: number) => {
-    const out = smooth.slice();
+  const across = (from: Float32Array, mm: number) => {
+    const out = from.slice();
     blur(out, spare, alongH, nh, nd, mm / step);
     blur(out, spare, alongD, nd, 1, mm / step);
     return out;
   };
-  const tube = blurred(2.4);
-  const fine = blurred(1.0);
-  for (let l = 0; l < N; l++) tube[l] -= fine[l];
-  const wide = blurred(3.4);
-  const mid = blurred(1.5);
-  for (let l = 0; l < N; l++) {
-    const other = wide[l] - mid[l];
-    if (other > tube[l]) tube[l] = other;
+  const middle = across(smooth, 0.6);
+  const wall = across(smooth, 0.4);
+  const tube = new Float32Array(N);
+  const reach = WALL.map((mm) => Math.max(1, Math.round(mm / step)));
+  const far = reach[reach.length - 1];
+  for (let sI = 0; sI < ns; sI++) {
+    for (let h = far; h < nh - far; h++) {
+      for (let d = far; d < nd - far; d++) {
+        const l = d + nd * (h + nh * sI);
+        if (!inside[l]) continue;
+        let up = 0, down = 0, one = 0, other = 0;
+        for (const r of reach) {
+          if (wall[l + r * nd] > up) up = wall[l + r * nd];
+          if (wall[l - r * nd] > down) down = wall[l - r * nd];
+          if (wall[l + r] > one) one = wall[l + r];
+          if (wall[l - r] > other) other = wall[l - r];
+        }
+        // The two white lines, above and below; and something for wall at the sides too.
+        const lines = Math.min(up, down) - middle[l];
+        const sides = Math.min(one, other) - middle[l];
+        tube[l] = lines + (sides > 0 ? 0.5 * sides : 0);
+      }
+    }
   }
-  // Its scale: what counts as clearly tube-like in this jaw.
+  // Its scale: what counts as clearly canal-like in this jaw.
   const sample: number[] = [];
-  for (let l = 0; l < N; l += 7) if (inside[l]) sample.push(tube[l]);
+  for (let l = 0; l < N; l += 7) if (inside[l] && tube[l] > 0) sample.push(tube[l]);
   sample.sort((p, q) => p - q);
   const unit = Math.max(1e-6, sample.length ? sample[Math.floor(sample.length * 0.9)] : 1);
-  const clearAt = sample.length ? -sample[Math.floor(sample.length * 0.92)] / unit : -1;
+  const clearAt = sample.length ? -sample[Math.floor(sample.length * 0.8)] / unit : -1;
   const cost = tube;
-  for (let l = 0; l < N; l++) cost[l] = inside[l] ? -tube[l] / unit : 3;
-  return { ns, nh, nd, cost, clearAt };
+  for (let sI = 0; sI < ns; sI++) {
+    // How high up the jaw each place is, from its lower border to its crest at this step.
+    let low = nh;
+    let high = -1;
+    for (let h = 0; h < nh; h++) {
+      for (let d = 0; d < nd; d++) {
+        if (inside[d + nd * (h + nh * sI)]) {
+          if (h < low) low = h;
+          if (h > high) high = h;
+          break;
+        }
+      }
+    }
+    const weight = Math.min(1, Math.max(0, (BODY + 10 - (b.from + sI * step)) / 10));
+    for (let h = 0; h < nh; h++) {
+      const part = high > low ? (h - low) / (high - low) : 0;
+      const less = part > LOW_PART ? (HIGH * weight * (part - LOW_PART)) / (1 - LOW_PART) : 0;
+      for (let d = 0; d < nd; d++) {
+        const l = d + nd * (h + nh * sI);
+        cost[l] = inside[l] ? -tube[l] / unit + less : 3;
+      }
+    }
+  }
+  return { ns, nh, nd, cost, clearAt, plain: across(values, 0.4), bone, step, from: b.from, cheek: b.cheek };
+
 }
 
 function trace(k: Kept, anchors: number[], side: number, started: number): NerveTrace {
@@ -207,7 +271,7 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
         for (let dh = -SLOPE; dh <= SLOPE; dh++) {
           const hh = h - dh;
           if (hh < 0 || hh >= nh) continue;
-          for (let dd = -SLOPE; dd <= SLOPE; dd++) {
+          for (let dd = -DRIFT; dd <= DRIFT; dd++) {
             const e = d - dd;
             if (e < 0 || e >= nd) continue;
             const value = total[before + e + nd * hh] + BEND * (Math.abs(dh) + Math.abs(dd));
@@ -242,7 +306,57 @@ function trace(k: Kept, anchors: number[], side: number, started: number): Nerve
     const move = from[s * slice + at];
     at = d - ((move % span) - SLOPE) + nd * (h - (Math.floor(move / span) - SLOPE));
   }
-  return { side, line, clear, ms: Math.round(performance.now() - started) };
+  // 4. The mental foramen: beside the line, a place where nothing as hard as bone lies between
+  // the canal and the cheek side of the jaw. The run of steps with the tallest such gap is it.
+  let foramen: [number, number] | null = null;
+  const tall = new Int16Array(ns);
+  const where = new Int16Array(ns);
+  for (let s = 0; s < ns; s++) {
+    const mm = k.from + s * k.step;
+    if (mm < FORAMEN[0] || mm > FORAMEN[1]) continue;
+    const h0 = line[2 * s];
+    const d0 = line[2 * s + 1];
+    let n = 0;
+    let sum = 0;
+    for (let dh = -10; dh <= 10; dh++) {
+      const h = h0 + dh;
+      if (h < 0 || h >= nh) continue;
+      let open = true;
+      let reached = false;
+      for (let d = d0; d >= 0 && d < nd; d += k.cheek) {
+        const l = d + nd * (h + nh * s);
+        if (k.plain[l] >= k.bone) {
+          open = false;
+          break;
+        }
+        // It has to come out of the jaw, not stay in its marrow.
+        if (cost[l] === 3) reached = true;
+      }
+      if (open && reached) {
+        n++;
+        sum += h;
+      }
+    }
+    tall[s] = n;
+    where[s] = n ? Math.round(sum / n) : 0;
+  }
+  let best = 0;
+  for (let s = 0; s < ns; ) {
+    if (tall[s] < 3) {
+      s++;
+      continue;
+    }
+    let e = s;
+    let size = 0;
+    while (e < ns && tall[e] >= 3) size += tall[e++];
+    if (e - s >= 4 && e - s <= 34 && size > best) {
+      best = size;
+      const mid = (s + e - 1) >> 1;
+      foramen = [mid, where[mid]];
+    }
+    s = e;
+  }
+  return { side, line, clear, foramen, ms: Math.round(performance.now() - started) };
 }
 
 self.onmessage = (e: MessageEvent<NerveBlock | NerveRetrace>) => {

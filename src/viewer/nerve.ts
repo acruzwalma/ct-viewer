@@ -59,6 +59,11 @@ interface Side {
   kind: Uint8Array | null;
   /** True once the user has accepted the whole line. */
   all: boolean;
+  /** Which way across the block is towards the cheek. */
+  cheek: number;
+  /** Where the canal seems to leave the bone (the mental foramen), as a place in the scan (voxels), and the step it is at; null when not found. */
+  foramen: Vec3 | null;
+  first: number;
   /** Points the user clicked, as s, h, d each. */
   anchors: number[];
   state: 'none' | 'proposed' | 'accepted';
@@ -84,7 +89,7 @@ export class Nerve {
   /** How many canals are proposed and how many accepted. */
   get status(): { proposed: number; accepted: number; busy: boolean } {
     // A side counts as proposed while any of its line is still only that, and as accepted once any of it is the user's.
-    const has = (s: Side, own: boolean) => s.state !== 'none' && !!s.kind && s.kind.some((k) => (k === 2) === own);
+    const has = (s: Side, own: boolean) => s.state !== 'none' && !!s.kind && s.kind.some((k) => k !== 255 && (k === 2) === own);
     return { proposed: this.sides.filter((s) => has(s, false)).length, accepted: this.sides.filter((s) => has(s, true)).length, busy: this.busy };
   }
 
@@ -132,7 +137,7 @@ export class Nerve {
       const until = performance.now() + 5;
       while (step < s.ns && performance.now() < until) this.fill(s, step++, values, jaw, inLowerJaw);
       if (step >= s.ns) {
-        const block: NerveBlock = { type: 'block', side, ns: s.ns, nh: s.nh, nd: s.nd, step: STEP, values, jaw, bone, anchors: [] };
+        const block: NerveBlock = { type: 'block', side, ns: s.ns, nh: s.nh, nd: s.nd, step: STEP, values, jaw, bone, from: ALONG[0], cheek: s.cheek, anchors: [] };
         worker.postMessage(block, [values.buffer, jaw.buffer]);
         side++;
         step = 0;
@@ -253,7 +258,16 @@ export class Nerve {
         nv[row * ns + s] = tu / len;
       }
     }
-    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, all: false, points: null, anchors: [], state: 'none', asked: 0 };
+    // Which way across is towards the cheek: away from the middle of the whole curve.
+    let mu = 0;
+    let mv = 0;
+    for (let e = 0; e < np; e++) {
+      mu += centre[2 * e] / np;
+      mv += centre[2 * e + 1] / np;
+    }
+    const half = (ns >> 1) + (rows >> 1) * ns;
+    const cheek = (cu[half] - mu) * nu[half] + (cv[half] - mv) * nv[half] > 0 ? 1 : -1;
+    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, all: false, cheek, foramen: null, first: 0, points: null, anchors: [], state: 'none', asked: 0 };
   }
 
   /** Where a sample of a side's block is in the scan, in its voxels. */
@@ -344,6 +358,10 @@ export class Nerve {
     const points = new Float32Array(3 * side.ns);
     for (let s = 0; s < side.ns; s++) points.set(this.place(side, s, t.line[2 * s], t.line[2 * s + 1]), 3 * s);
     side.points = points;
+    // The canal ends at the mental foramen, where one was found: in front of it there is nothing to show, unless the user has marked a point there.
+    side.foramen = t.foramen ? this.place(side, t.foramen[0], t.foramen[1], t.line[2 * t.foramen[0] + 1]) : null;
+    side.first = t.foramen ? t.foramen[0] : 0;
+    for (let q = 0; q < side.anchors.length; q += 3) side.first = Math.min(side.first, Math.round(side.anchors[q]));
     // Where a clear tube runs under it for long enough to be believed.
     const shown = new Uint8Array(side.ns);
     const least = Math.round(RUN_MM / STEP);
@@ -387,6 +405,8 @@ export class Nerve {
       }
       kind.fill(2, Math.max(0, Math.round(first) - reach), Math.min(side.ns, Math.round(last) + reach + 1));
     }
+    // 255: in front of the mental foramen, where there is no canal to show.
+    kind.fill(255, 0, Math.min(side.ns, side.first));
     side.kind = kind;
   }
 
@@ -467,6 +487,10 @@ export class Nerve {
       for (let s = 0; s < side.ns; s++) {
         const now = see.at(pts, 3 * s);
         if (before) {
+          if (kind[s] === 255 || kind[s - 1] === 255) {
+            before = now;
+            continue;
+          }
           const path = paths[Math.min(kind[s], kind[s - 1])];
           if (before[2] * now[2] <= 0 && before[2] !== now[2]) {
             // The canal passes through the plane here: a ring its own size.
@@ -496,6 +520,25 @@ export class Nerve {
       }
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
+      // Where the canal seems to leave the bone: a diamond, for the user to check.
+      if (side.foramen) {
+        const p = see.at(side.foramen, 0);
+        if (Math.abs(p[2]) < 1.2) {
+          const [x, y] = view.toScreen(p[0], p[1]);
+          ctx.beginPath();
+          ctx.moveTo(x, y - 7);
+          ctx.lineTo(x + 7, y);
+          ctx.lineTo(x, y + 7);
+          ctx.lineTo(x - 7, y);
+          ctx.closePath();
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+          ctx.strokeStyle = NERVE_COLOR;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
       if (tool) {
         for (let q = 0; q < side.anchors.length; q += 3) {
           const p = see.at(this.place(side, side.anchors[q], side.anchors[q + 1], side.anchors[q + 2]), 0);
