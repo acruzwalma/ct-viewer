@@ -118,7 +118,7 @@ export class Pane3D {
   /** With one jaw showing: whether the implants in the other jaw are drawn too. The selected one always is. */
   private others = false;
   private volume: Volume3D | null = null;
-  private jaws = new Jaws(() => this.jawsMoved());
+  readonly jaws = new Jaws(() => this.jawsMoved());
   /** Which part of the scan the model shows, and the copy with only that part when it is not all of it. */
   private part: JawPart = 'all';
   private shown: Uint8Array | null = null;
@@ -366,7 +366,7 @@ export class Pane3D {
   }
 
   /** Starts separating the jaws if that has not been started. False when it cannot be done for this scan. */
-  private separate(): boolean {
+  separate(): boolean {
     if (this.warm !== null) clearTimeout(this.warm);
     this.warm = null;
     if (this.jaws.started) return true;

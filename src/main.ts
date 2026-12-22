@@ -76,9 +76,10 @@ function remember(key: string, value: string): void {
   }
 }
 
-type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent';
+type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent' | 'sinus';
 const SWITCH_KEYS: Record<SwitchId, string> = {
   lines: 'ctv.lines',
+  sinus: 'ctv.sinus',
   smooth: 'ctv.smooth',
   invert: 'ctv.invert',
   link: 'ctv.linkZoom',
@@ -86,7 +87,7 @@ const SWITCH_KEYS: Record<SwitchId, string> = {
   tips: 'ctv.tips',
   recent: 'ctv.rememberScan',
 };
-const switches: Record<SwitchId, boolean> = { lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
+const switches: Record<SwitchId, boolean> = { sinus: true, lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
 for (const id of Object.keys(switches) as SwitchId[]) {
   const saved = recall(SWITCH_KEYS[id]);
   // Invert is a momentary look, not a preference, so it always starts off.
@@ -102,6 +103,11 @@ try {
       wl.textContent = `L ${center}  W ${width}`;
       current = [center, width];
       markPresets();
+    },
+    onSinus(found) {
+      // The switch says what was found, so a scan with no sinus in it is not a silent blank.
+      const note = document.querySelector<HTMLElement>('[data-switch="sinus"] .switch-note');
+      if (note) note.textContent = !found ? '' : found[0] && found[1] ? 'both found' : found[0] || found[1] ? 'one found' : 'none found in this scan';
     },
     onAngleLimit(degrees) {
       remember('ctv.angleLimit', String(degrees));
@@ -496,6 +502,13 @@ function implantRow(m: MeasureSummary): HTMLElement {
   fit.className = 'mark-where';
   fit.textContent = im.abutment ? im.abutment.join('  ·  ') : 'No abutment';
   go.append(size, fit);
+  if (im.sinus) {
+    // How much bone lies between it and the sinus; in red when that is little, or none.
+    const sinus = document.createElement('span');
+    sinus.className = im.sinus.near ? 'mark-where mark-sinus near' : 'mark-where mark-sinus';
+    sinus.textContent = im.sinus.text;
+    go.append(sinus);
+  }
   go.addEventListener('click', () => viewer?.showMeasurement(m.id));
   const menu = rowButton('▾', 'mark-menu', 'Size, abutment and views for this implant', (b) => {
     // The menu opens over the views, beside this row.
@@ -610,6 +623,7 @@ function setSwitch(id: SwitchId, on: boolean): void {
   if (id !== 'invert') remember(SWITCH_KEYS[id], on ? '1' : '0');
   if (id === 'lines') viewer?.setCrosshairVisible(on);
   else if (id === 'smooth') viewer?.setSmooth(on);
+  else if (id === 'sinus') viewer?.setSinusShown(on);
   else if (id === 'invert') viewer?.setInvert(on);
   else if (id === 'link') viewer?.setLinkZoom(on);
   else if (id === 'tips') showTip();

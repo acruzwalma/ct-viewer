@@ -1,6 +1,7 @@
 // The panoramic view: shows the unrolled image, lets it be zoomed, panned and windowed, and
 // links it to the three slice views (click a tooth to bring every view to it).
 
+import { SINUS_COLOR } from './sinus';
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
 import { ABUTMENT_COLOR, IMPLANT_COLOR, Implants, SAFETY_MM, TURN_CURSOR } from './implants';
@@ -8,6 +9,8 @@ import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
 export interface PanoHost {
+  /** The floor of each sinus as places of the scan (voxels); empty when there is none to draw. */
+  sinusFloor(): Vec3[][];
   /** The tool selected on the rail, by name. */
   tool(): string;
   crosshair(): Vec3;
@@ -363,6 +366,9 @@ export class PanoPane {
   }
 
   /** Marks where the slice views' crosshair falls on the panoramic. */
+  /** The sinus floors as lines on the image, kept until the image or the sinuses change. */
+  private floorOf: { image: unknown; from: unknown; lines: [number, number][][] } = { image: null, from: null, lines: [] };
+
   overlay(ctx: CanvasRenderingContext2D, dpr: number): void {
     const im = this.image;
     const title = !im ? 'Panoramic' : this.busy ? 'Panoramic  ·  rebuilding…' : `Panoramic${Math.abs(this.zoom - 1) > 0.005 ? `  ·  ${this.zoom.toFixed(1)}×` : ''}`;
@@ -380,6 +386,68 @@ export class PanoPane {
     ctx.beginPath();
     ctx.rect(0, 0, this.rect.w, this.rect.h);
     ctx.clip();
+    // The floor of each sinus: over each column of the image, the lowest place that is still sinus.
+    const floors = this.host.sinusFloor();
+    if (this.floorOf.image !== im || this.floorOf.from !== floors) {
+      this.floorOf = {
+        image: im,
+        from: floors,
+        lines: floors.map((points) => {
+          const low = new Map<number, number>();
+          for (const p of points) {
+            const q = im.fromVoxel(p);
+            const col = Math.round(q.col);
+            if (q.row > (low.get(col) ?? -1e9)) low.set(col, q.row);
+          }
+          // The lowest within a millimetre and a half either way, then evened out: the floor as a
+          // panoramic shows it, without the teeth of a comb where few places fall on a column.
+          const reach = Math.max(1, Math.round(1.5 / im.mmPerCol));
+          const cols = [...low.keys()].sort((p, q) => p - q);
+          const lowest: [number, number][] = [];
+          for (const col of cols) {
+            let row = -1e9;
+            let n = 0;
+            for (let e = -reach; e <= reach; e++) {
+              const r = low.get(col + e);
+              if (r === undefined) continue;
+              n++;
+              if (r > row) row = r;
+            }
+            if (n > reach) lowest.push([col, row]);
+          }
+          return lowest.map(([col], q) => {
+            let sum = 0;
+            let n = 0;
+            for (let e = -reach; e <= reach; e++) {
+              const other = lowest[q + e];
+              if (other && Math.abs(other[0] - col) <= 2 * reach) {
+                sum += other[1];
+                n++;
+              }
+            }
+            return [col, sum / n] as [number, number];
+          });
+        }),
+      };
+    }
+    for (const line of this.floorOf.lines) {
+      if (line.length < 4) continue;
+      ctx.beginPath();
+      let last = -1e9;
+      for (const [col, row] of line) {
+        const [sx, sy] = this.toScreen(col * im.mmPerCol, row * im.mmPerRow);
+        if (col - last > 3) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+        last = col;
+      }
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = SINUS_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     const sections = this.host.sections();
     if (sections) {
       // A line down the image where each cross-section stands, the middle one brighter.

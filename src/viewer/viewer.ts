@@ -7,6 +7,7 @@ import {
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
+import { Sinus } from './sinus';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
@@ -29,6 +30,8 @@ export interface ViewerEvents {
   onView(mode: ViewMode, slicesVisible: boolean): void;
   /** What the pointer is over and what is selected, for the tip line. */
   onContext(context: Context): void;
+  /** Which of the two sinuses were found, or null while that is not known. */
+  onSinus(found: [boolean, boolean] | null): void;
   /** The limit the user set in the abutment angles window, to be remembered. */
   onAngleLimit(degrees: number): void;
 }
@@ -250,6 +253,12 @@ export class Viewer {
   private sizeMenu!: HTMLElement;
   private sizeFor: number | null = null;
   /** Measurements and implants together, as the views see them: one layer drawn over the picture. */
+  /** The maxillary sinuses, found in the background once the jaws have been separated. */
+  readonly sinus = new Sinus(() => {
+    this.events.onSinus(this.sinus.found);
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  });
   private layer: Marks = {
     // While an implant waits for its tip, the next click anywhere is that tip, whatever lies under it.
     hit: (view, x, y, reach) => (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
@@ -277,6 +286,7 @@ export class Viewer {
     pointerUp: (view) => (this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
     hover: (view, x, y, reach) => (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
+      this.sinus.draw(ctx, view);
       this.implants.draw(ctx, view);
       this.marks.draw(ctx, view);
     },
@@ -354,6 +364,7 @@ export class Viewer {
         this.applyLayout();
       },
       sections: () => this.sectionPane.marks(),
+      sinusFloor: () => this.sinus.floor(),
       implants: () => this.implantEnds(),
       implantPress: (id, part, col, row) => {
         if (id === null || part === null || this.implants.placing()) {
@@ -594,6 +605,8 @@ export class Viewer {
     this.panoPane.setImage(null);
     this.sectionPane.setVolume(vol);
     this.vol3d = null;
+    this.sinus.stop();
+    this.events.onSinus(null);
     this.angles.hide();
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
@@ -871,12 +884,34 @@ export class Viewer {
 
   /** Measurements, then implants, as one list for the top bar. */
   private listed(): MeasureSummary[] {
-    const implants: MeasureSummary[] = this.implants.items.map((im) => ({
-      id: IMPLANT_IDS + im.id, kind: 'implant', label: Implants.nameOf(im), color: 'implant', selected: im.id === this.implants.selected,
-      text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : ''),
-      implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im) },
-    }));
+    const implants: MeasureSummary[] = this.implants.items.map((im) => {
+      const sinus = this.sinusOf(im);
+      return {
+        id: IMPLANT_IDS + im.id, kind: 'implant', label: Implants.nameOf(im), color: 'implant', selected: im.id === this.implants.selected,
+        text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : '') + (sinus ? `  ·  ${sinus.text}` : ''),
+        implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im), sinus },
+      };
+    });
     return [...this.marks.summary(), ...implants];
+  }
+
+  /** What the list says of an implant and the nearest sinus, or null when none is near. */
+  private sinusOf(im: Implant): { text: string; near: boolean } | null {
+    return Sinus.text(this.sinus.forImplant(im.top, im.dir, im.length, (t) => crestAt(im, t)));
+  }
+
+  /** Shows or hides the outlines of the sinuses. */
+  setSinusShown(on: boolean): void {
+    this.sinus.shown = on;
+    this.invalidate();
+  }
+
+  /** Looks for the sinuses, once the jaws have been separated and their plane is known. */
+  private findSinuses(): void {
+    const where = this.jawWhere();
+    const plane = this.pane3d.jaws.plane;
+    if (!this.vol || !this.vol3d || !where || !plane) return;
+    this.sinus.start(this.vol3d, this.vol.spacing, where, plane);
   }
 
   removeMeasurement(id: number): void {
@@ -1703,6 +1738,9 @@ export class Viewer {
   async prepareViews(): Promise<void> {
     await this.prepare3D().catch(() => {});
     await this.preparePano().catch(() => {});
+    // With both in hand the jaws can be separated, in the background; the sinuses follow from that.
+    this.pane3d.jaws.onPlane = () => this.findSinuses();
+    this.pane3d.separate();
   }
 
   /** Which main view is showing. */

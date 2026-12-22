@@ -57,6 +57,13 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   starts on paint rubs out the paint under the brush, and Ctrl+Z or Undo takes a stroke or a
   change back. The spine and the other bones of the neck are a part of their own, shown
   with neither jaw, so the back of the upper jaw is clear to look at.
+- The maxillary sinuses, found in the background a few seconds after a scan opens: each is
+  outlined where a slice or cross-section cuts it, and its floor is a line on the panoramic. An
+  implant near one says how much bone lies between them in the “Implants & measurements” list
+  (“sinus 1.8 mm”), in red under 2 mm, or how far its tip has gone in (“0.5 mm into the
+  sinus”). “Sinuses” in the View menu shows or hides the outlines, and says whether both, one
+  or none were found. What is found is the air of the sinus and whatever lines its floor, down
+  to the bone.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a
@@ -137,6 +144,7 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
+| `src/viewer/sinus.ts`, `sinus.worker.ts` | Finding the maxillary sinuses, outlining them and measuring implants against them |
 | `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
 | `src/dicom/jpegLossless.ts` | Decoder for JPEG Lossless scans |
 | `src/viewer/angles.ts` | The floating window that compares paths of draw |
@@ -175,6 +183,12 @@ npm run dev
   public scans from three makes of machine (25 of them never used while it was being written);
   none had a jaw with no teeth at all. It needs the jaw curve the panoramic finds, so a scan with no jaws in
   it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
+- The sinuses are found on the reduced copy of the scan (about 0.5 mm), so the edge of a sinus,
+  and with it the distance to an implant, is known to about half a millimetre; the figure errs
+  on the small side. A sinus with no air in it (filled completely) is not found, and neither is
+  one the scan stops below. The finder was checked by eye on 28 public scans: it found 47 of the
+  48 sinuses in view. It needs the jaw separation, which now runs in the background as soon as a
+  scan is in.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
   they run along it. On the 3D model an implant is dragged
@@ -207,7 +221,8 @@ The owner's list of future features, in the order they were asked for:
 9. Segmenting out the teeth, then working out the ideal positions for implants in the bone that
    remains once a stated amount of alveoplasty has been taken off for the patient's vertical
    dimension of occlusion (VDO)
-10. Automatic detection of the nerve canals and the sinuses
+10. Automatic detection of the nerve canals and the sinuses: the sinuses are built (see above);
+    the nerve canals are next, as a proposal the user confirms or corrects
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.

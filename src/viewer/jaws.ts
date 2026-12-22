@@ -35,6 +35,9 @@ export class Jaws {
   /** How long the separation took, for the record. */
   lastMs = 0;
 
+  /** Called once the occlusal plane is known. */
+  onPlane: (() => void) | null = null;
+
   constructor(private onChange: () => void) {}
 
   /** True once the parts are known. */
@@ -86,6 +89,7 @@ export class Jaws {
       if (worker !== this.worker) return;
       this.part = e.data.part;
       this.plane = e.data.plane;
+      this.onPlane?.();
       this.lastMs = e.data.ms;
       this.made = null;
       // The separation is worked out once; adjustments are made here, on its result.

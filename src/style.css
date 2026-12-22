@@ -1751,3 +1751,19 @@ kbd {
     flex: 1 0 auto;
   }
 }
+
+/* What the list says of an implant and the sinus: red when little bone, or none, lies between. */
+.mark-sinus {
+  color: #59e0b5;
+}
+
+.mark-sinus.near {
+  color: #ff8787;
+  font-weight: 600;
+}
+
+.switch-note {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
