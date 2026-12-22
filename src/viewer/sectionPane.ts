@@ -4,12 +4,12 @@
 
 import type { Panorama } from '../pano';
 import { panePlanes, type PanePlane, type Vec3, type Volume } from '../volume';
-import { valueAt, voxelAt, type Frame, type Measurements, type MeasureKind, type PaneView, type Point } from './measure';
+import { valueAt, voxelAt, type Frame, type Marks, type MeasureKind, type PaneView, type Point } from './measure';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
 export interface SectionHost {
   tool(): string;
-  marks(): Measurements;
+  marks(): Marks;
   crosshair(): Vec3;
   /** A click on a cross-section, at a continuous voxel position. */
   pick(voxel: Vec3): void;
@@ -441,6 +441,8 @@ export class SectionPane {
       height: c.h,
       toScreen: (a, b) => this.toScreen(c, a, b),
       toPlane: (x, y) => this.toPlane(c, x, y),
+      left: this.rect.x + c.x,
+      top: this.rect.y + c.y,
     };
   }
 

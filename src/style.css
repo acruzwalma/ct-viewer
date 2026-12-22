@@ -781,7 +781,7 @@ kbd {
 .panes[data-tool='window'] .pane { cursor: default; }
 .panes[data-tool='pan'] .pane { cursor: grab; }
 .panes[data-tool='zoom'] .pane { cursor: zoom-in; }
-.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='cut']) .pane { cursor: crosshair; }
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='cut'], [data-tool='implant']) .pane { cursor: crosshair; }
 
 .pane > * {
   position: absolute;
@@ -938,7 +938,7 @@ kbd {
 }
 
 /* Tools that do not apply to a view show it in the pointer. */
-.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi']) :is(.pano-pane, .three-pane),
+.panes:is([data-tool='ruler'], [data-tool='angle'], [data-tool='roi'], [data-tool='implant']) :is(.pano-pane, .three-pane),
 .panes[data-tool='cut'] .pano-pane {
   cursor: not-allowed;
 }
@@ -1133,6 +1133,64 @@ kbd {
 
 .notice button:hover {
   color: var(--text);
+}
+
+/* The size menu that opens from an implant's label. */
+.implant-menu {
+  position: absolute;
+  z-index: 6;
+  display: grid;
+  gap: 7px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bar);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.implant-menu[hidden] {
+  display: none;
+}
+
+.implant-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.implant-name {
+  width: 62px;
+  color: var(--muted);
+}
+
+.implant-chip,
+.implant-along {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--raised-hover);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.implant-chip:hover,
+.implant-along:hover {
+  background: #343a45;
+}
+
+.implant-chip[aria-pressed='true'] {
+  background: #ff8cc6;
+  color: #1a0b12;
+  font-weight: 700;
+}
+
+.implant-along {
+  justify-self: start;
+  padding: 5px 10px;
 }
 
 .dropzone {

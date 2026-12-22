@@ -24,6 +24,8 @@ export interface Panorama {
   /** A brightness window suited to the image: [centre, width]. */
   window: [number, number];
   slab: SlabPreset;
+  /** The axial slice at the height of the bite, between the two jaws. */
+  biteSlice: number;
   /** The scan voxel at the middle of the slab behind an image position. */
   toVoxel(col: number, row: number): Vec3;
   /** Where a scan voxel falls in the image, and how far (mm) it lies from the slab's middle. */
@@ -864,6 +866,7 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     mmPerRow: spZ,
     window: [Math.round(low + width / 2), width],
     slab,
+    biteSlice: toVolume(2, Math.min(nZ - 1, Math.max(0, Math.round(a.biteMm / spZ - 0.5)))),
     toVoxel(col, row) {
       const z = Math.min(zTop, Math.max(zBottom, zTop - Math.floor(row)));
       const [px, py] = position(col, (z + 0.5) * spZ);

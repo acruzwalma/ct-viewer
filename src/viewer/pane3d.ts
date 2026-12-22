@@ -2,6 +2,7 @@
 // the slice views (click the model to bring every slice view to that point).
 
 import type { Vec3 } from '../volume';
+import { hull, IMPLANT_COLOR } from './implants';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
 export interface Host3D {
@@ -15,6 +16,8 @@ export interface Host3D {
   toggleMaximise(): void;
   /** Points to mark on the model (block millimetres): a cut's two ends, or the first one picked. */
   cutMarks(): Vec3[];
+  /** Implants to draw over the model: each as rings of points round it (block millimetres), top ring first. */
+  implants(): { rings: Vec3[][]; chosen: boolean; text: string }[];
 }
 
 export type Style3D = 'bone' | 'skin' | 'dense' | 'xray';
@@ -448,6 +451,50 @@ export class Pane3D {
         ctx.lineTo(marks[1][0], marks[1][1]);
         ctx.stroke();
       }
+    }
+    // Implants are drawn over the model, so they show even where bone is in front of them.
+    for (const im of this.host.implants()) {
+      const seen = im.rings.map((ring) => ring.map(project));
+      if (seen.some((ring) => ring.some((p) => p === null))) continue;
+      const rings = seen as [number, number][][];
+      const trace = (poly: [number, number][]) => {
+        ctx.beginPath();
+        poly.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+        ctx.closePath();
+      };
+      const body = hull(rings.flat());
+      if (!body.length) continue;
+      trace(body);
+      ctx.fillStyle = 'rgba(255,140,198,0.82)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(70,20,45,0.9)';
+      ctx.lineWidth = im.chosen ? 2 : 1;
+      ctx.stroke();
+      // The top face, lighter, so it reads as a solid and shows which end is which.
+      const top = hull(rings[0]);
+      if (top.length) {
+        trace(top);
+        ctx.fillStyle = 'rgba(255,226,240,0.95)';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
+      ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const w = ctx.measureText(im.text).width + 12;
+      const lx = Math.max(4, Math.min(this.rect.w - w - 4, Math.max(...body.map((p) => p[0])) + 10));
+      const ly = Math.max(30, high[1] - 14);
+      ctx.fillStyle = 'rgba(10,12,16,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(lx, ly - 11, w, 22, 5);
+      ctx.fill();
+      ctx.strokeStyle = IMPLANT_COLOR;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(im.text, lx + 6, ly + 0.5);
     }
     for (const m of marks) {
       ctx.beginPath();

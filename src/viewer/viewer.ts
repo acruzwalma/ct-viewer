@@ -6,15 +6,16 @@ import {
   type Bounds, type PaneKind, type PanePlane, type Vec3, type Volume,
 } from '../volume';
 import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
-import { CutPane, cutLength, isPoints, type CutDef, type LineCut } from './cutPane';
-import { Measurements, type Frame, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
+import { CutPane, cutLength, isPoints, type CutDef, type LineCut, type PointsCut } from './cutPane';
+import { DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, ringsOf, tipOf, type Implant } from './implants';
+import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
 import { SectionPane } from './sectionPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
 import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 
-export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | MeasureKind;
+export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | 'implant' | MeasureKind;
 export type Layout = 'focus' | 'row';
 
 export interface ViewerEvents {
@@ -39,6 +40,10 @@ export interface Context {
   picking: boolean;
   /** True when the cut on screen goes through two picked points (it can be turned). */
   cutThroughPoints: boolean;
+  /** True when an implant is selected. */
+  implant: boolean;
+  /** True when the cut on screen is the view along an implant. */
+  alongImplant: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -98,6 +103,8 @@ const LOUPE = 132;
 const LOUPE_ZOOM = 3;
 
 const MEASURE_TOOLS: Record<string, MeasureKind> = { ruler: 'ruler', angle: 'angle', roi: 'roi' };
+/** Implants share the measurement list; their ids there start here. */
+const IMPLANT_IDS = 1_000_000;
 
 interface Drag {
   pane: Pane;
@@ -186,13 +193,62 @@ export class Viewer {
   private marks = new Measurements(
     () => this.vol,
     () => {
-      this.events.onMeasurements(this.marks.summary());
+      this.events.onMeasurements(this.listed());
       this.emitContext();
       this.invalidate();
     },
     // A finished measurement puts the tool away, and the magnifier with it.
     () => this.setTool('crosshair'),
   );
+
+  private implants = new Implants({
+    spacing: () => this.vol?.spacing ?? null,
+    apical: (top) => this.apical(top),
+    changed: (moving) => {
+      this.followImplant(moving);
+      if (this.sizeFor !== null && this.sizeFor !== this.implants.selected) this.closeSizeMenu();
+      this.events.onMeasurements(this.listed());
+      this.emitContext();
+      this.invalidate();
+    },
+    placed: () => this.setTool('crosshair'),
+    menu: (implant, x, top, bottom) => this.openSizeMenu(implant, x, top, bottom),
+  });
+  /** The implant the cut view is looking along, if it is. */
+  private alongImplant: number | null = null;
+  private sizeMenu!: HTMLElement;
+  private sizeFor: number | null = null;
+  /** Measurements and implants together, as the views see them: one layer drawn over the picture. */
+  private layer: Marks = {
+    hit: (view, x, y, reach) => this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
+    pointerDown: (view, x, y, tool, reach) => {
+      // A measurement waiting for its next point takes the click; otherwise implants come first.
+      if (!this.marks.awaiting()) {
+        const taken = this.implants.pointerDown(view, x, y, this.tool === 'implant', reach);
+        if (taken) {
+          if (this.marks.selected !== null) {
+            this.marks.selected = null;
+            this.events.onMeasurements(this.listed());
+          }
+          return taken;
+        }
+      }
+      const taken = this.marks.pointerDown(view, x, y, tool, reach);
+      if (taken && this.implants.selected !== null) {
+        this.implants.selected = null;
+        this.closeSizeMenu();
+        this.events.onMeasurements(this.listed());
+      }
+      return taken;
+    },
+    pointerMove: (view, x, y) => (this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
+    pointerUp: (view) => (this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
+    hover: (view, x, y, reach) => (this.marks.awaiting() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
+    draw: (ctx, view) => {
+      this.implants.draw(ctx, view);
+      this.marks.draw(ctx, view);
+    },
+  };
 
   constructor(private stage: HTMLElement, private events: ViewerEvents) {
     this.glCanvas = el('canvas', 'layer', stage);
@@ -265,11 +321,12 @@ export class Viewer {
         this.applyLayout();
       },
       sections: () => this.sectionPane.marks(),
+      implants: () => this.implantEnds(),
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
     });
     this.cutPane = new CutPane(this.grid, this.renderer, {
       tool: () => this.tool,
-      marks: () => this.marks,
+      marks: () => this.layer,
       navigate: (voxel) => {
         // With the Cut tool a click picks an end; otherwise it moves the slice views.
         if (this.tool === 'cut') this.pickCutPoint(voxel.map((v) => v + 0.5) as Vec3);
@@ -323,7 +380,7 @@ export class Viewer {
     };
     this.sectionPane = new SectionPane(this.grid, this.renderer, {
       tool: () => this.tool,
-      marks: () => this.marks,
+      marks: () => this.layer,
       crosshair: () => this.cross,
       pick: (voxel) => {
         // With the Cut tool a click picks an end; otherwise it moves the other views here.
@@ -359,8 +416,10 @@ export class Viewer {
         const def = this.cutPane.def;
         const sp = this.vol!.spacing;
         const points = this.cutPick ? [this.cutPick] : this.cutOn && isPoints(def) ? [def.p, def.q] : [];
+        if (this.alongImplant !== null) return [];
         return points.map((v) => [v[0] * sp[0], v[1] * sp[1], v[2] * sp[2]] as Vec3);
       },
+      implants: () => this.implants.items.map((im) => ({ rings: ringsOf(im, 0, 20), chosen: im.id === this.implants.selected, text: Implants.sizeText(im) })),
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -376,6 +435,7 @@ export class Viewer {
       },
     });
     this.watch(this.pane3d.el, 'three');
+    this.buildSizeMenu();
     this.applyLayout();
 
     new ResizeObserver(() => {
@@ -391,6 +451,9 @@ export class Viewer {
   setVolume(vol: Volume, window: [number, number]): void {
     this.vol = vol;
     this.marks.clear();
+    this.implants.clear();
+    this.untie();
+    this.closeSizeMenu();
     this.pano = null;
     this.panoOn = this.panoMax = this.sectionsMax = false;
     this.panoPane.setImage(null);
@@ -556,6 +619,8 @@ export class Viewer {
       hasCut: this.cutOn,
       picking: this.cutPick !== null,
       cutThroughPoints: this.cutOn && isPoints(this.cutPane.def),
+      implant: this.implants.selected !== null,
+      alongImplant: this.cutOn && this.alongImplant !== null,
     };
     const key = JSON.stringify(context);
     if (key === this.lastContext) return;
@@ -591,6 +656,8 @@ export class Viewer {
         if (ev.button !== 0 || (ev.target as HTMLElement).closest('.pane-tools, .pane-views')) return;
         const measuring = !!MEASURE_TOOLS[this.tool];
         if (this.tool === 'cut' && over === 'pano') this.note(el, 'Pick the two ends on a slice view or on the 3D model.');
+        else if (this.tool === 'implant' && over === 'pano') this.note(el, 'Place the implant on a cross-section below, or on a slice view. It will show here too.');
+        else if (this.tool === 'implant' && over === 'three') this.note(el, 'Place the implant on a slice view or a cross-section. The model shows where it is.');
         else if (measuring && over === 'pano') {
           this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the cross-sections below to this spot: measure on those.');
         } else if (measuring && over === 'three') {
@@ -630,6 +697,8 @@ export class Viewer {
         const [U, V] = this.toDisplay(p, x, y);
         return [pl.flipU ? sizeU - U : U, pl.flipV ? sizeV - V : V];
       },
+      left: p.rect.x,
+      top: p.rect.y,
     };
   }
 
@@ -655,27 +724,53 @@ export class Viewer {
   }
 
   measurements(): MeasureSummary[] {
-    return this.marks.summary();
+    return this.listed();
+  }
+
+  /** Measurements, then implants, as one list for the top bar. */
+  private listed(): MeasureSummary[] {
+    const implants: MeasureSummary[] = this.implants.items.map((im) => ({
+      id: IMPLANT_IDS + im.id, kind: 'implant', label: `No. ${im.id}`, color: 'implant', text: Implants.sizeText(im), selected: im.id === this.implants.selected,
+    }));
+    return [...this.marks.summary(), ...implants];
   }
 
   removeMeasurement(id: number): void {
-    this.marks.remove(id);
+    if (id >= IMPLANT_IDS) this.implants.remove(id - IMPLANT_IDS);
+    else this.marks.remove(id);
   }
 
-  /** Deletes the selected measurement. Returns false when nothing was selected. */
+  /** Deletes the selected measurement or implant. Returns false when nothing was selected. */
   removeSelectedMeasurement(): boolean {
+    if (this.implants.selected !== null) {
+      this.implants.remove(this.implants.selected);
+      return true;
+    }
     if (this.marks.selected === null) return false;
     this.marks.remove(this.marks.selected);
     return true;
   }
 
   clearMeasurements(): void {
+    this.implants.clear();
+    this.closeSizeMenu();
+    if (this.alongImplant !== null) this.closeCut();
     this.marks.clear();
+    this.events.onMeasurements(this.listed());
+    this.emitContext();
+    this.invalidate();
   }
 
   /** Abandons a half-drawn angle and clears the selection. */
   cancelMeasurement(): void {
     this.marks.cancel();
+    this.closeSizeMenu();
+    if (this.implants.selected !== null) {
+      this.implants.selected = null;
+      this.events.onMeasurements(this.listed());
+      this.emitContext();
+      this.invalidate();
+    }
     if (this.cutPick) {
       this.cutPick = null;
       this.emitContext();
@@ -683,7 +778,7 @@ export class Viewer {
     }
     if (this.marks.selected !== null) {
       this.marks.selected = null;
-      this.events.onMeasurements(this.marks.summary());
+      this.events.onMeasurements(this.listed());
       this.emitContext();
       this.invalidate();
     }
@@ -691,6 +786,17 @@ export class Viewer {
 
   /** Brings all three views to a measurement: its slice, with the crosshair at its centre. */
   showMeasurement(id: number): void {
+    const im = id >= IMPLANT_IDS ? this.implants.get(id - IMPLANT_IDS) : undefined;
+    if (im && this.vol) {
+      // An implant: every view goes to its top, and it becomes the selected one.
+      this.marks.selected = null;
+      this.implants.selected = im.id;
+      this.implants.focus = null;
+      this.moveCross(im.top.map((v, a) => Math.floor(v / this.vol!.spacing[a])) as Vec3);
+      this.events.onMeasurements(this.listed());
+      this.emitContext();
+      return;
+    }
     const m = this.marks.get(id);
     if (!m || !this.vol) return;
     const f = m.frame;
@@ -698,7 +804,11 @@ export class Viewer {
     const cb = m.points.reduce((s, p) => s + p[1], 0) / m.points.length;
     const next = [0, 1, 2].map((a) => Math.floor(f.o[a] + ca * f.eu[a] + cb * f.ev[a])) as Vec3;
     const home = f.home as { cut?: CutDef; section?: number };
-    if (home.cut) this.setCut(home.cut, false, true);
+    if (home.cut) {
+      this.untie();
+      this.setCut(home.cut, false, true);
+    }
+    this.implants.selected = null;
     this.marks.selected = id;
     if (home.section !== undefined && this.pano) {
       // A measurement on a cross-section: back to the panoramic view with that one in the middle.
@@ -714,7 +824,7 @@ export class Viewer {
       this.sectionsLead = false;
       this.sectionPane.show(home.section, cb);
     } else this.moveCross(next);
-    this.events.onMeasurements(this.marks.summary());
+    this.events.onMeasurements(this.listed());
     this.emitContext();
     this.invalidate();
   }
@@ -731,8 +841,10 @@ export class Viewer {
   /** Moves the selected measurement's point by a step on screen (dx, dy in -1..1), of `mm` millimetres. */
   nudgeMeasurement(dx: number, dy: number, mm: number): boolean {
     const m = this.marks.selected === null ? undefined : this.marks.get(this.marks.selected);
-    if (!m || !this.vol) return false;
-    const view = this.surface(m.frame.key)?.view;
+    const implant = this.implants.selected !== null && this.implants.focus !== null;
+    if ((!m && !implant) || !this.vol) return false;
+    // An implant moves within the view it was last touched in.
+    const view = this.surface(implant ? this.implants.focus! : m!.frame.key)?.view;
     if (!view) return false;
     // Which way "right" and "down" on screen run in the plane's own coordinates.
     const o = view.toPlane(0, 0);
@@ -744,7 +856,128 @@ export class Viewer {
     };
     const ex = unit(r);
     const ey = unit(d);
-    return this.marks.nudge((dx * ex[0] + dy * ey[0]) * mm, (dx * ex[1] + dy * ey[1]) * mm);
+    const da = (dx * ex[0] + dy * ey[0]) * mm;
+    const db = (dx * ex[1] + dy * ey[1]) * mm;
+    if (!implant) return this.marks.nudge(da, db);
+    const f = view.frame;
+    const sp = this.vol.spacing;
+    return this.implants.nudge([0, 1, 2].map((a) => (da * f.eu[a] + db * f.ev[a]) * sp[a]) as Vec3);
+  }
+
+  // ---- implants -------------------------------------------------------------------------
+
+  /** Which way the roots point at a place in the jaws: down below the bite, up above it. */
+  private apical(top: Vec3): Vec3 {
+    const vol = this.vol!;
+    const { w, flipW } = this.panes[0].plane!;
+    const up = flipW ? 1 : -1;
+    const bite = this.pano ? this.pano.biteSlice + 0.5 : vol.dims[w] / 2;
+    const dir: Vec3 = [0, 0, 0];
+    dir[w] = (top[w] / vol.spacing[w] - bite) * up > 0 ? up : -up;
+    return dir;
+  }
+
+  /** Each implant's two ends as voxels, for the panoramic. */
+  private implantEnds(): { top: Vec3; tip: Vec3; radius: number; chosen: boolean }[] {
+    const sp = this.vol?.spacing;
+    if (!sp) return [];
+    const voxel = (mm: Vec3) => mm.map((v, a) => clamp(Math.floor(v / sp[a]), 0, this.vol!.dims[a] - 1)) as Vec3;
+    return this.implants.items.map((im) => ({ top: voxel(im.top), tip: voxel(tipOf(im)), radius: im.diameter / 2, chosen: im.id === this.implants.selected }));
+  }
+
+  private implantCut(im: Implant, spin: number): PointsCut {
+    const sp = this.vol!.spacing;
+    const voxel = (mm: Vec3) => mm.map((v, a) => v / sp[a]) as Vec3;
+    return { kind: 'points', p: voxel(im.top), q: voxel(tipOf(im)), spin };
+  }
+
+  /**
+   * Shows the cut view along an implant: a slice through its whole length that the wheel turns
+   * about it, which is how an implant set at an angle is checked against the bone on every side.
+   */
+  viewAlongImplant(id: number): void {
+    const im = this.implants.get(id);
+    if (!im || !this.vol) return;
+    this.closeSizeMenu();
+    this.alongImplant = id;
+    this.cutPane.bare = true;
+    this.setCut(this.implantCut(im, 0), false, true);
+    this.emitContext();
+  }
+
+  /** Keeps the view along an implant on it while it is moved, turned or resized. */
+  private followImplant(moving: boolean): void {
+    if (this.alongImplant === null || !this.cutOn) return;
+    const im = this.implants.get(this.alongImplant);
+    const def = this.cutPane.def;
+    if (!im || !isPoints(def)) {
+      this.closeCut();
+      return;
+    }
+    this.setCut(this.implantCut(im, def.spin), moving);
+  }
+
+  /** The cut view goes back to being an ordinary cut. */
+  private untie(): void {
+    this.alongImplant = null;
+    this.cutPane.bare = false;
+  }
+
+  private buildSizeMenu(): void {
+    const menu = (this.sizeMenu = el('div', 'implant-menu', this.stage));
+    menu.hidden = true;
+    const row = (name: string, values: number[], kind: 'd' | 'l') => {
+      const r = el('div', 'implant-row', menu);
+      el('span', 'implant-name', r).textContent = name;
+      for (const v of values) {
+        const b = el('button', 'implant-chip', r);
+        b.textContent = kind === 'd' ? v.toFixed(1) : String(v);
+        b.dataset[kind] = String(v);
+        b.addEventListener('click', () => {
+          if (this.sizeFor === null) return;
+          this.implants.setSize(this.sizeFor, kind === 'd' ? v : null, kind === 'l' ? v : null);
+          this.markSizes();
+        });
+      }
+    };
+    row('Diameter', DIAMETERS, 'd');
+    row('Length', LENGTHS, 'l');
+    row('Longer', LONG_LENGTHS, 'l');
+    const along = el('button', 'implant-along', menu);
+    along.textContent = 'View along the implant';
+    along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
+    along.addEventListener('click', () => this.sizeFor !== null && this.viewAlongImplant(this.sizeFor));
+    // A press anywhere else puts the menu away.
+    document.addEventListener('pointerdown', (ev) => {
+      if (!menu.hidden && !menu.contains(ev.target as Node)) this.closeSizeMenu();
+    }, true);
+  }
+
+  private markSizes(): void {
+    const im = this.sizeFor === null ? undefined : this.implants.get(this.sizeFor);
+    for (const b of this.sizeMenu.querySelectorAll<HTMLElement>('.implant-chip')) {
+      const on = !!im && (b.dataset.d !== undefined ? Number(b.dataset.d) === im.diameter : Number(b.dataset.l) === im.length);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  private openSizeMenu(im: Implant, x: number, top: number, bottom: number): void {
+    // Opened by a press, which the listener above would at once take as a press elsewhere.
+    requestAnimationFrame(() => {
+      this.sizeFor = im.id;
+      this.markSizes();
+      const menu = this.sizeMenu;
+      menu.hidden = false;
+      menu.style.left = `${clamp(x, 4, Math.max(4, this.stage.clientWidth - menu.offsetWidth - 4))}px`;
+      // Above the label where there is room, so the menu does not cover the implant beneath it.
+      const above = top - menu.offsetHeight - 4;
+      menu.style.top = `${above >= 4 ? above : clamp(bottom + 4, 4, Math.max(4, this.stage.clientHeight - menu.offsetHeight - 4))}px`;
+    });
+  }
+
+  private closeSizeMenu(): void {
+    this.sizeFor = null;
+    if (this.sizeMenu) this.sizeMenu.hidden = true;
   }
 
   // ---- cut ------------------------------------------------------------------------------
@@ -762,6 +995,7 @@ export class Viewer {
       return;
     }
     this.cutPick = null;
+    this.untie();
     if (cutLength({ kind: 'points', p: first, q: voxel, spin: 0 }, this.vol!.spacing) < 1) {
       this.emitContext();
       return;
@@ -789,6 +1023,7 @@ export class Viewer {
   }
 
   closeCut(): void {
+    this.untie();
     this.setCut(null);
   }
 
@@ -832,8 +1067,9 @@ export class Viewer {
   /** Which part of the cut line is within reach of a point on its source view. */
   private cutAt(p: Pane, x: number, y: number, reach: number): 'cutA' | 'cutB' | 'cutMove' | 'cutP0' | 'cutP1' | null {
     const def = this.cutPane.def;
-    // While a new pair is half picked the old ends are hidden, so they cannot be grabbed.
-    if (this.cutPick) return null;
+    // While a new pair is half picked the old ends are hidden, so they cannot be grabbed. Along an
+    // implant the ends are the implant's own, moved by dragging it.
+    if (this.cutPick || this.alongImplant !== null) return null;
     if (this.cutOn && isPoints(def)) {
       // The two ends of a cut through points can be dragged on any slice view.
       const sp = this.vol!.spacing;
@@ -896,7 +1132,7 @@ export class Viewer {
         ctx.setLineDash([]);
       }
     }
-    for (const v of pts) {
+    for (const v of this.alongImplant !== null ? [] : pts) {
       const [x, y] = screen(v);
       const here = Math.abs(v[pl.w] - level) <= 0.5;
       ctx.beginPath();
@@ -1343,7 +1579,7 @@ export class Viewer {
 
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
-        if (this.drag?.mode === 'measure') this.marks.pointerUp(this.view(this.drag.pane));
+        if (this.drag?.mode === 'measure') this.layer.pointerUp(this.view(this.drag.pane));
         this.drag = null;
         this.pinch = { pane: p, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
         return;
@@ -1361,8 +1597,8 @@ export class Viewer {
         const measuring = MEASURE_TOOLS[this.tool] ?? null;
         // Existing things come first, whatever tool is selected: a measurement's handles, then the
         // cut line's. Only then does the tool start something new.
-        const onCut = this.marks.hit(this.view(p), x, y, reach) ? null : this.cutAt(p, x, y, reach);
-        const taken = onCut ? null : this.marks.pointerDown(this.view(p), x, y, measuring, reach);
+        const onCut = this.layer.hit(this.view(p), x, y, reach) ? null : this.cutAt(p, x, y, reach);
+        const taken = onCut ? null : this.layer.pointerDown(this.view(p), x, y, measuring, reach);
         if (taken === 'done') {
           this.drag = null;
           ev.preventDefault();
@@ -1444,7 +1680,7 @@ export class Viewer {
             this.invalidate();
             break;
           case 'measure':
-            this.marks.pointerMove(this.view(p), x, y);
+            this.layer.pointerMove(this.view(p), x, y);
             break;
           case 'cutNew':
             // Only the line is shown while it is drawn; the views rearrange on release, so nothing
@@ -1512,11 +1748,11 @@ export class Viewer {
         this.setActive(p);
         this.hover = { pane: p, x, y };
         const over = this.onControl(ev);
-        const onMeasure = over ? null : this.marks.hover(this.view(p), x, y, 6);
+        const onMeasure = over ? null : this.layer.hover(this.view(p), x, y, 6);
         const onCut = over || onMeasure ? null : this.cutAt(p, x, y, 6);
         // No readout or magnifier while the pointer is over the view's own buttons or slider.
         if (over) this.hover = null;
-        const line = over || onMeasure || onCut || MEASURE_TOOLS[this.tool] || this.tool === 'cut' ? null : this.lineAt(p, x, y, 6);
+        const line = over || onMeasure || onCut || MEASURE_TOOLS[this.tool] || this.tool === 'cut' || this.tool === 'implant' ? null : this.lineAt(p, x, y, 6);
         e.style.cursor = onMeasure ?? (onCut ? (onCut === 'cutMove' ? 'move' : 'grab') : line === 'u' ? 'ew-resize' : line === 'v' ? 'ns-resize' : line === 'both' ? 'move' : '');
         this.invalidate();
       }
@@ -1529,13 +1765,14 @@ export class Viewer {
       if (this.drag?.mode === 'probe') this.hover = null;
       // The other two slice views follow an end once it has been put down.
       if (this.drag?.mode === 'cutP0' || this.drag?.mode === 'cutP1') this.showCutEnd(this.drag.mode);
-      if (this.drag?.mode === 'measure') this.marks.pointerUp(this.view(this.drag.pane));
+      if (this.drag?.mode === 'measure') this.layer.pointerUp(this.view(this.drag.pane));
       if (this.drag?.mode === 'cutNew') {
         // A click without a drag is not a cut: keep whatever was there before.
         const def = this.cutDraft;
         const d = this.drag;
         this.cutDraft = null;
         if (def && Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) >= 2) {
+          this.untie();
           this.setCut(def);
           // One cut at a time: go back to browsing so a stray drag does not replace it.
           this.setTool('crosshair');
@@ -1842,7 +2079,7 @@ export class Viewer {
     const cutLine = this.cutDraft ?? (this.cutOn ? this.cutPane.def : null);
     if (cutLine && !isPoints(cutLine) && cutLine.source === p.kind) this.drawCutLine(ctx, p, cutLine);
     this.drawCutPoints(ctx, p);
-    this.marks.draw(ctx, this.view(p));
+    this.layer.draw(ctx, this.view(p));
 
     // A ring around the point being read out by a touch long-press, visible past the fingertip.
     if (this.drag?.mode === 'probe' && this.hover?.pane === p) {

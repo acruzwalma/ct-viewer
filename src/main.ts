@@ -39,7 +39,7 @@ const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
 let currentTool: Tool = 'crosshair';
-let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false };
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -141,6 +141,7 @@ const TOOL_TIPS: Record<Tool, string> = {
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
   roi: 'Click one corner of the area, then the opposite corner  ·  or drag across it',
   cut: 'Click the two ends of what you want to see, on any view or the 3D model  ·  or drag a line across a slice',
+  implant: 'Click on the bone where the top of the implant should sit, on a cross-section or a slice view',
   scroll: 'Drag up or down to move through slices',
   window: 'Drag up or down for brightness, left or right for contrast',
   pan: 'Drag to move the image',
@@ -157,25 +158,31 @@ function showTip(): void {
   let text = TOOL_TIPS[currentTool];
   if (context.pendingAngle) text = 'Click to place the next point  ·  Esc cancels';
   else if (context.over === 'pano') {
-    text = measuring || currentTool === 'cut'
+    text = measuring || currentTool === 'cut' || currentTool === 'implant'
       ? 'This tool does not work on the panoramic  ·  click a spot, then use it on the cross-sections below'
       : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three') {
-    text = measuring
+    text = measuring || currentTool === 'implant'
       ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
       : currentTool === 'cut'
         ? 'Click one end on the model, then the other  ·  drag still turns it'
         : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
+  } else if (context.implant && currentTool === 'crosshair') {
+    text = context.alongImplant && context.over === 'cut'
+      ? 'Wheel turns the view about the implant  ·  drag the implant to move it, its tip to tilt it  ·  Delete removes it'
+      : 'Drag the implant to move it  ·  drag its tip to tilt it  ·  click its label to change the size  ·  Delete removes it';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
   else if (context.over === 'sections' && currentTool === 'crosshair') {
     text = 'Wheel steps along the jaw  ·  Ctrl-wheel zooms  ·  click to bring the other views here  ·  Distance measures true size';
   } else if (context.over === 'cut' && currentTool === 'crosshair') {
-    text = context.cutThroughPoints
+    text = context.alongImplant
+      ? 'Wheel turns the view about the implant  ·  Ctrl-wheel zooms  ·  click the implant to adjust it'
+      : context.cutThroughPoints
       ? 'Wheel turns the cut about the line  ·  Ctrl-wheel zooms  ·  drag the orange squares to set the ends'
       : 'Wheel slides the cut sideways  ·  Ctrl-wheel zooms  ·  click to bring the slice views here';
   }
-  else if (context.hasCut && currentTool === 'crosshair') text = context.cutThroughPoints
+  else if (context.hasCut && !context.alongImplant && currentTool === 'crosshair') text = context.cutThroughPoints
     ? 'Click an orange circle to bring the slices to that end, or drag it to move the end  ·  the magnifier shows the exact spot'
     : 'Drag the orange squares to adjust the cut';
   tip.textContent = text;
@@ -374,8 +381,8 @@ function updateInfo(): void {
 
 // ---- measurements list ------------------------------------------------------------------
 
-const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419', cut: '#ffa94d', section: '#74c0fc' } as const;
-const KIND_NAMES = { ruler: 'Distance', angle: 'Angle', roi: 'Region' } as const;
+const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419', cut: '#ffa94d', section: '#74c0fc', implant: '#ff8cc6' } as const;
+const KIND_NAMES = { ruler: 'Distance', angle: 'Angle', roi: 'Region', implant: 'Implant' } as const;
 let measurements: MeasureSummary[] = [];
 
 let listed = '';

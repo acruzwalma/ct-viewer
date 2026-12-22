@@ -4,7 +4,7 @@
 // appears straight and at its true length.
 
 import { panePlanes, type PaneKind, type Vec3, type Volume } from '../volume';
-import { voxelAt, valueAt, type Frame, type Measurements, type MeasureKind, type PaneView, type Point } from './measure';
+import { voxelAt, valueAt, type Frame, type Marks, type MeasureKind, type PaneView, type Point } from './measure';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** A cut drawn as a line on a view: that view, and the line's ends in its millimetre coordinates. */
@@ -47,7 +47,7 @@ const unit3 = (a: Vec3): Vec3 => {
 
 export interface CutHost {
   tool(): string;
-  marks(): Measurements;
+  marks(): Marks;
   navigate(voxel: Vec3): void;
   invalidate(): void;
   tag(x: number, y: number, text: string | null): void;
@@ -87,6 +87,8 @@ export class CutPane {
   readonly el: HTMLElement;
   rect = { x: 0, y: 0, w: 0, h: 0 };
   def: CutDef | null = null;
+  /** True when the cut is the view along an implant: its two ends are then the implant's, and are not drawn or dragged here. */
+  bare = false;
   private title: HTMLElement;
   private readout: HTMLElement;
   private vol: Volume | null = null;
@@ -428,7 +430,7 @@ export class CutPane {
 
   /** Which end of a two-point cut, if either, is within reach of a point of the view. */
   private endAt(x: number, y: number, reach: number): 0 | 1 | null {
-    if (!this.ends) return null;
+    if (!this.ends || this.bare) return null;
     for (const i of [0, 1] as const) {
       const [sx, sy] = this.toScreen(this.ends[i][0], this.ends[i][1]);
       if (Math.hypot(x - sx, y - sy) <= reach + 5) return i;
@@ -478,6 +480,8 @@ export class CutPane {
       height: this.rect.h,
       toScreen: (a, b) => this.toScreen(a, b),
       toPlane: (x, y) => this.toPlane(x, y),
+      left: this.rect.x,
+      top: this.rect.y,
     };
   }
 
@@ -692,7 +696,7 @@ export class CutPane {
     const view = this.view();
     const length = this.def && this.vol ? cutLength(this.def, this.vol.spacing) : 0;
     const zoom = Math.abs(this.zoom - 1) > 0.005 ? `  ·  ${this.zoom.toFixed(1)}×` : '';
-    const title = !view ? 'Cut' : isPoints(this.def) ? `Cut  ·  ${length.toFixed(1)} mm between the points${zoom}` : `Cut  ·  line ${length.toFixed(1)} mm${zoom}`;
+    const title = !view ? 'Cut' : this.bare ? `Along the implant${zoom}` : isPoints(this.def) ? `Cut  ·  ${length.toFixed(1)} mm between the points${zoom}` : `Cut  ·  line ${length.toFixed(1)} mm${zoom}`;
     if (this.title.textContent !== title) this.title.textContent = title;
     let text = '';
     if (view && this.hover && this.vol) {
@@ -707,7 +711,7 @@ export class CutPane {
     ctx.beginPath();
     ctx.rect(0, 0, this.rect.w, this.rect.h);
     ctx.clip();
-    if (this.ends) {
+    if (this.ends && !this.bare) {
       // The line between the two picked points, its length, and a handle on each end.
       const a = this.toScreen(this.ends[0][0], this.ends[0][1]);
       const b = this.toScreen(this.ends[1][0], this.ends[1][1]);

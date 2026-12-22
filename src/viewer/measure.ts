@@ -7,7 +7,7 @@
 import type { Vec3, Volume } from '../volume';
 
 export type MeasureKind = 'ruler' | 'angle' | 'roi';
-export type PlaneColor = 'axial' | 'coronal' | 'sagittal' | 'cut' | 'section';
+export type PlaneColor = 'axial' | 'coronal' | 'sagittal' | 'cut' | 'section' | 'implant';
 
 /** A plane through the scan: voxel position = o + a * eu + b * ev, with a and b in millimetres. */
 export interface Frame {
@@ -41,11 +41,24 @@ export interface PaneView {
   height: number;
   toScreen(a: number, b: number): [number, number];
   toPlane(x: number, y: number): Point;
+  /** Where the view's corner is on the stage, for things that open beside something in it. */
+  left?: number;
+  top?: number;
+}
+
+/** What a view asks of whatever is drawn on top of its picture and can be picked up there. */
+export interface Marks {
+  hit(view: PaneView, x: number, y: number, reach: number): unknown;
+  pointerDown(view: PaneView, x: number, y: number, tool: MeasureKind | null, reach: number): 'drag' | 'done' | null;
+  pointerMove(view: PaneView, x: number, y: number): void;
+  pointerUp(view: PaneView): void;
+  hover(view: PaneView, x: number, y: number, reach: number): string | null;
+  draw(ctx: CanvasRenderingContext2D, view: PaneView): void;
 }
 
 export interface MeasureSummary {
   id: number;
-  kind: MeasureKind;
+  kind: MeasureKind | 'implant';
   label: string;
   color: PlaneColor;
   text: string;

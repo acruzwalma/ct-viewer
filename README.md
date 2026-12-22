@@ -29,6 +29,12 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   slider turns it about the line, which stays put on screen. Click an end's circle on a slice view
   to bring the slices to it, or drag it to adjust it. Dragging a line on a slice view gives a slice
   standing square to that view.
+- Virtual implants: click on the bone where the top should sit and a 4.0 × 10 mm implant appears,
+  pointing away from the bite. Drag it to move it, drag its tip to tilt it, and click its label
+  for the diameter and length. Each implant is an object in the scan, so every view shows exactly
+  where its own plane cuts it: cross-sections, slices, the cut view, the panoramic and the 3D
+  model. A dashed line marks 1.5 mm of clearance. For implants set at an angle there are longer
+  lengths and a view along the implant, which the wheel turns about it.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back
   to or copy as text. Points are placed by clicking or dragging.
@@ -82,6 +88,7 @@ npm run dev
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
+| `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |
 | `vite.config.ts` | Folds each build into one file and writes the office copy's security policy |
@@ -98,7 +105,11 @@ npm run dev
 - Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
-- Measurements are not saved; they are cleared when another scan is opened or the page closes.
+- Measurements and implants are not saved; they are cleared when another scan is opened or the page closes.
+- Implants are a generic tapered shape, not any manufacturer's. They cannot be placed or dragged
+  on the panoramic or the 3D model, only shown there, and on the 3D model they are drawn over
+  the bone even where bone would hide them. Nothing detects the nerve canal or the sinus: the
+  clearance line is a distance guide only.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 
 ## Planned
@@ -113,8 +124,8 @@ The owner's list of future features, in the order they were asked for:
    change, such as bone height around an implant
 6. Viewing the scan in 3D in XR glasses (Xreal Aura)
 7. 3D: separating the mandible from the rest of the skull automatically
-8. Implant outline placed by hand, stored as a 3D object (position, direction, diameter, length)
-   so that items 1, 3 and 5 can build on it
+8. Implant outline placed by hand: built (see above). It is stored as a 3D object (position,
+   direction, diameter, length) so that items 1, 3 and 5 can build on it
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.

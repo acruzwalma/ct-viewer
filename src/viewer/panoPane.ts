@@ -3,6 +3,7 @@
 
 import type { Panorama, SlabPreset } from '../pano';
 import type { Vec3 } from '../volume';
+import { IMPLANT_COLOR, SAFETY_MM } from './implants';
 import type { PaneDraw, SliceRenderer } from './renderer';
 
 /** What the panoramic view needs from the viewer that owns it. */
@@ -18,6 +19,8 @@ export interface PanoHost {
   rebuild(slab: SlabPreset): void;
   /** Where the cross-sections stand: their image columns, which is the middle one, and how far (mm) they reach above and below the crosshair. */
   sections(): { cols: number[]; middle: number; up: number; down: number } | null;
+  /** Each implant's two ends (voxels) and its radius (mm). */
+  implants(): { top: Vec3; tip: Vec3; radius: number; chosen: boolean }[];
 }
 
 const SLOT = 3;
@@ -304,6 +307,10 @@ export class PanoPane {
 
     const at = im.fromVoxel(this.host.crosshair());
     const [x, y] = this.toScreen(at.col * im.mmPerCol, at.row * im.mmPerRow);
+    const im2 = (voxel: Vec3): [number, number] => {
+      const q = im.fromVoxel(voxel);
+      return this.toScreen(q.col * im.mmPerCol, q.row * im.mmPerRow);
+    };
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, this.rect.x * dpr, this.rect.y * dpr);
     ctx.beginPath();
@@ -324,6 +331,42 @@ export class PanoPane {
         ctx.lineTo(sx, bottom);
         ctx.stroke();
       });
+    }
+    // Implants, as their length and width laid on the image. The dashed line is the clearance.
+    for (const im of this.host.implants()) {
+      const a = im2(im.top);
+      const b = im2(im.tip);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 2) continue;
+      const ux = (b[0] - a[0]) / len;
+      const uy = (b[1] - a[1]) / len;
+      const shape = (grow: number) => {
+        const r = (im.radius + grow) * this.scale();
+        const g = grow * this.scale();
+        const narrow = Math.min(len * 0.4, 3.5 * this.scale());
+        ctx.beginPath();
+        ctx.moveTo(a[0] - ux * g + uy * r, a[1] - uy * g - ux * r);
+        ctx.lineTo(b[0] - ux * narrow + uy * r, b[1] - uy * narrow - ux * r);
+        ctx.lineTo(b[0] + ux * g + uy * (r - im.radius * 0.28 * this.scale()), b[1] + uy * g - ux * (r - im.radius * 0.28 * this.scale()));
+        ctx.lineTo(b[0] + ux * g - uy * (r - im.radius * 0.28 * this.scale()), b[1] + uy * g + ux * (r - im.radius * 0.28 * this.scale()));
+        ctx.lineTo(b[0] - ux * narrow - uy * r, b[1] - uy * narrow + ux * r);
+        ctx.lineTo(a[0] - ux * g - uy * r, a[1] - uy * g + ux * r);
+        ctx.closePath();
+      };
+      shape(SAFETY_MM);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#ffd43b';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      shape(0);
+      ctx.fillStyle = 'rgba(255,140,198,0.3)';
+      ctx.fill();
+      ctx.strokeStyle = IMPLANT_COLOR;
+      ctx.lineWidth = im.chosen ? 2 : 1.5;
+      ctx.stroke();
     }
     // Fainter when the crosshair is well off the slab, where the mark is only approximate.
     ctx.globalAlpha = at.offMm > 15 ? 0.35 : 0.9;
