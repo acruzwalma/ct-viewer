@@ -35,7 +35,9 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   moves in the directions of the picture it is dragged on (along the jaw on the panoramic, cheek
   to tongue on a cross-section), the round handle at its tip tilts it about its top, and its
   label opens the diameters and lengths. Each implant is an object in the scan, so every view
-  shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A button on
+  shows exactly where its own plane cuts it. A dashed line marks 1.5 mm of clearance. A click on
+  an implant selects it without moving it (it only moves once dragged 3 pixels), and Ctrl+Z takes
+  back the last change to an implant, step by step. A button on
   the cross-sections brings them to the implant, going to the next one with each click. A view along
   the implant, which the wheel turns about it, is there for implants set at an angle.
 - Angled abutments on an implant: none, a chosen standard angle (0, 17, 30, 45, 60°) or the best
@@ -51,7 +53,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
   in the background after loading, so switching is immediate.
-- Browse and Distance are always on the tool rail; the rest sit under More tools. A tip line says
+- Browse, Distance and Implant are always on the tool rail; the rest sit under More tools. A tip line says
   what the current tool does, and a tool that does not apply to a view says so there.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 

@@ -99,6 +99,10 @@
               <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
               <span>Distance</span>
             </button>
+            <button class="rail-btn" role="radio" data-tool="implant" title="Implant: click where its top goes, then where its tip goes, on any view or the 3D model. Double-click for a standard upright one. Then drag it to move it, and drag the round handle at its tip to tilt it">
+              <svg viewBox="0 0 24 24"><path d="M8 3h8v4l-1 12-3 3-3-3L8 7z" /><path d="M8.3 10h7.4M8.6 14h6.8" /></svg>
+              <span>Implant</span>
+            </button>
             <button id="more-tools" class="rail-btn rail-more" aria-expanded="false" aria-controls="tools-more" title="More tools: angle, region, cut, and tools that stand in for the mouse wheel and buttons">
               <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
               <span>More tools</span>
@@ -115,10 +119,6 @@
               <button class="rail-btn" role="radio" data-tool="cut" title="Cut: click the two ends of something, on any view or the 3D model, to measure between them and slice through both. Or drag a line across a slice (Q)">
                 <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
                 <span>Cut</span>
-              </button>
-              <button class="rail-btn" role="radio" data-tool="implant" title="Implant: click where its top goes, then where its tip goes, on any view or the 3D model. Double-click for a standard upright one. Then drag it to move it, and drag the round handle at its tip to tilt it">
-                <svg viewBox="0 0 24 24"><path d="M8 3h8v4l-1 12-3 3-3-3L8 7z" /><path d="M8.3 10h7.4M8.6 14h6.8" /></svg>
-                <span>Implant</span>
               </button>
               <div class="rail-sep" role="separator"></div>
               <button class="rail-btn" role="radio" data-tool="scroll" title="Scroll: drag up or down through slices (S)">
@@ -200,6 +200,7 @@
           <tr><th>Angle</th><td>Click the end of the first arm, the corner, then the end of the second arm</td></tr>
           <tr><th>Arrow keys, with a measurement selected</th><td>Nudge the point last moved by 0.1 mm (Shift: 1 mm). Esc lets go of it.</td></tr>
           <tr><th>Delete or Backspace</th><td>Remove the selected measurement or implant (or use its ✕)</td></tr>
+          <tr><th>Ctrl+Z</th><td>Take back the last change to an implant: a move, a tilt, a size, an abutment, or removing it</td></tr>
           <tr><th>Right-drag</th><td>Brightness (up/down) and contrast (left/right)</td></tr>
           <tr><th>Shift-drag or middle-drag</th><td>Pan</td></tr>
           <tr><th>Ctrl-scroll or pinch</th><td>Zoom at the pointer</td></tr>

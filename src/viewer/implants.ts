@@ -66,6 +66,8 @@ const DEFAULT: [number, number] = [4.0, 10];
 /** Where the taper meets the rounded tip, the implant is this share of its diameter. */
 export const TIP = 0.68;
 const AROUND = 28;
+/** How far the pointer must move (pixels) before a press on an implant counts as dragging it. */
+const DRAG_PX = 3;
 /** A second click this close to the first (mm) asks for a standard implant, not a direction. */
 const SAME_SPOT_MM = 2;
 /** Radius of the tilt handle, in pixels. */
@@ -246,7 +248,24 @@ export class Implants {
   items: Implant[] = [];
   selected: number | null = null;
   private nextId = 1;
-  private grab: { im: Implant; part: 'body' | 'tip' | 'turn'; last: [number, number]; off: number; from: Vec3; key: string | null } | null = null;
+  private grab: {
+    im: Implant;
+    part: 'body' | 'tip' | 'turn';
+    last: [number, number];
+    off: number;
+    from: Vec3;
+    key: string | null;
+    /** Where the press landed (view pixels), and how far it was from the handle it took hold of (plane mm). */
+    press: [number, number];
+    slip: [number, number];
+    /** False until the pointer has moved far enough to mean a drag and not just a click. */
+    moving: boolean;
+  } | null = null;
+  /** Earlier states of the implants, newest last, for undoing the last change. */
+  private history: string[] = [];
+  /** The view to put the selected implant's label in when the one it was in has gone from the screen. */
+  private spare: { key: string; along: boolean } | null = null;
+  private labelled = false;
   private worked = new Map<number, { key: string; now: AbutmentNow | null }>();
   /** A new implant whose top has been clicked and whose tip still follows the pointer. */
   private pending: { im: Implant; upright: Vec3 } | null = null;
@@ -264,6 +283,40 @@ export class Implants {
   /** True while an implant is being dragged. */
   active(): boolean {
     return this.grab !== null;
+  }
+
+  /** Keeps the implants as they are now, so the change about to be made can be undone. */
+  private remember(): void {
+    this.history.push(JSON.stringify({ items: this.items, selected: this.selected }));
+    if (this.history.length > 60) this.history.shift();
+  }
+
+  /** Takes back the last change to the implants. Returns false when there is nothing to take back. */
+  undo(): boolean {
+    const was = this.history.pop();
+    if (was === undefined) return false;
+    const state = JSON.parse(was) as { items: Implant[]; selected: number | null };
+    this.items = state.items;
+    this.selected = state.selected;
+    this.grab = null;
+    this.pending = null;
+    this.worked.clear();
+    this.host.tag(0, 0, null);
+    this.host.changed(false);
+    return true;
+  }
+
+  /**
+   * Call once every view has been drawn. The selected implant's label lives in one view; if that
+   * view is no longer on screen the label moves to another that shows the implant, by preference
+   * one that runs along it. Returns true when the views need drawing again for that.
+   */
+  settle(): boolean {
+    const move = this.selected !== null && !this.labelled && this.spare !== null && this.spare.key !== this.focus;
+    if (move) this.focus = this.spare!.key;
+    this.labelled = false;
+    this.spare = null;
+    return move;
   }
 
   /** True between the two clicks that place an implant. */
@@ -352,6 +405,7 @@ export class Implants {
   setAbutment(id: number, change: { angle?: number | null; aim?: Abutment['aim'] } | 'none'): void {
     const im = this.get(id);
     if (!im) return;
+    this.remember();
     if (change === 'none') delete im.abutment;
     else {
       const ab = (im.abutment ??= { angle: null, turn: null, aim: 'teeth' });
@@ -368,6 +422,7 @@ export class Implants {
   parallelTo(id: number): void {
     const lead = this.get(id);
     if (!lead) return;
+    this.remember();
     lead.abutment ??= { angle: null, turn: null, aim: 'teeth' };
     if (typeof lead.abutment.aim === 'number') lead.abutment.aim = 'upright';
     for (const im of this.items) if (im !== lead) im.abutment = { angle: null, turn: null, aim: id };
@@ -397,6 +452,7 @@ export class Implants {
       this.host.changed(false);
       return false;
     }
+    this.remember();
     const upright = unit(this.host.apical(at));
     const im: Implant = { id: this.nextId++, top: at, dir: upright, diameter: DEFAULT[0], length: DEFAULT[1] };
     this.items.push(im);
@@ -432,7 +488,11 @@ export class Implants {
     const w = this.pending;
     if (!w) return false;
     this.pending = null;
-    this.remove(w.im.id);
+    // It never finished being placed, so there is nothing of it to undo back to.
+    this.history.pop();
+    this.items = this.items.filter((m) => m !== w.im);
+    if (this.selected === w.im.id) this.selected = null;
+    this.host.changed(false);
     return true;
   }
 
@@ -443,7 +503,7 @@ export class Implants {
     const im = this.get(id);
     if (!im) return null;
     this.selected = id;
-    this.grab = { im, part, last: [0, 0], off: 0, from: [...im.top], key: null };
+    this.grab = { im, part, last: [0, 0], off: 0, from: [...im.top], key: null, press: [0, 0], slip: [0, 0], moving: false };
     this.host.changed(false);
     return im;
   }
@@ -451,6 +511,7 @@ export class Implants {
   /** Puts the top of the implant being dragged at a place in the scan. */
   slideTo(top: Vec3): void {
     if (!this.grab) return;
+    this.started();
     this.grab.im.top = top;
     this.host.changed(true);
   }
@@ -458,9 +519,17 @@ export class Implants {
   /** Turns the implant being dragged, about its top, to point at a place in the scan. */
   turnTo(at: Vec3): void {
     if (!this.grab) return;
+    this.started();
     const to = add(at, this.grab.im.top, -1);
     if (Math.hypot(...to) > 0.5) this.grab.im.dir = unit(to);
     this.host.changed(true);
+  }
+
+  /** The first real movement of a drag: from here on it is a change that can be undone. */
+  private started(): void {
+    if (!this.grab || this.grab.moving) return;
+    this.grab.moving = true;
+    this.remember();
   }
 
   /** How far an implant leans from upright, in degrees. */
@@ -663,7 +732,13 @@ export class Implants {
       this.selected = h.im.id;
       this.focus = view.frame.key;
       const at = h.part === 'tip' ? this.project(view, pl, tipOf(h.im)) : h.part === 'turn' ? this.turnHandle(view, pl, h.im) : null;
-      this.grab = { im: h.im, part: h.part as 'body' | 'tip' | 'turn', last: view.toPlane(x, y), off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key };
+      const here = view.toPlane(x, y);
+      // A handle is held wherever on it the press landed: it must not jump to sit under the pointer.
+      const held = at ? view.toPlane(at.x, at.y) : here;
+      this.grab = {
+        im: h.im, part: h.part as 'body' | 'tip' | 'turn', last: here, off: at ? at.off : 0, from: [...h.im.top], key: view.frame.key,
+        press: [x, y], slip: [here[0] - held[0], here[1] - held[1]], moving: false,
+      };
       this.host.changed(false);
       return 'drag';
     }
@@ -684,18 +759,30 @@ export class Implants {
     const pl = this.plane(view);
     if (!g || !pl) return;
     const [a, b] = view.toPlane(x, y);
+    if (!g.moving) {
+      // A click to select it, even with an unsteady hand, leaves it exactly where it was.
+      const far = Math.hypot(x - g.press[0], y - g.press[1]);
+      if (far < DRAG_PX) return;
+      this.started();
+      // From here it follows the pointer, less the few pixels of that allowance, so it neither
+      // jumps to catch up nor falls further behind when the mouse sets off quickly.
+      const from = view.toPlane(g.press[0], g.press[1]);
+      const used: [number, number] = [((a - from[0]) * DRAG_PX) / far, ((b - from[1]) * DRAG_PX) / far];
+      g.last = [from[0] + used[0], from[1] + used[1]];
+      g.slip = [g.slip[0] + used[0], g.slip[1] + used[1]];
+    }
     if (g.part === 'body') {
       // The whole implant slides within this view's plane.
       g.im.top = add(add(g.im.top, pl.eu, a - g.last[0]), pl.ev, b - g.last[1]);
     } else if (g.part === 'turn' && g.im.abutment) {
       // The abutment turns about the implant to face the pointer; its angle stays as chosen.
-      const towards = add(add(add(add(pl.o, pl.eu, a), pl.ev, b), pl.n, g.off), g.im.top, -1);
+      const towards = add(add(add(add(pl.o, pl.eu, a - g.slip[0]), pl.ev, b - g.slip[1]), pl.n, g.off), g.im.top, -1);
       const [e1, e2] = across([-g.im.dir[0], -g.im.dir[1], -g.im.dir[2]]);
       if (Math.hypot(dot(towards, e1), dot(towards, e2)) > 0.3) g.im.abutment.turn = Math.atan2(dot(towards, e2), dot(towards, e1));
     } else {
       // The tip turns towards the pointer, about the top; the length stays as chosen. A tip lying
       // in front of or behind this plane keeps that depth.
-      const towards = add(add(add(add(pl.o, pl.eu, a), pl.ev, b), pl.n, g.off), g.im.top, -1);
+      const towards = add(add(add(add(pl.o, pl.eu, a - g.slip[0]), pl.ev, b - g.slip[1]), pl.n, g.off), g.im.top, -1);
       if (Math.hypot(...towards) > 0.5) g.im.dir = unit(towards);
     }
     g.last = [a, b];
@@ -731,6 +818,7 @@ export class Implants {
   setSize(id: number, diameter: number | null, length: number | null): void {
     const im = this.get(id);
     if (!im) return;
+    this.remember();
     if (diameter !== null) im.diameter = diameter;
     if (length !== null) im.length = length;
     this.host.changed(false);
@@ -740,12 +828,14 @@ export class Implants {
   nudge(by: Vec3): boolean {
     const im = this.selected === null ? undefined : this.get(this.selected);
     if (!im) return false;
+    this.remember();
     im.top = add(im.top, by);
     this.host.changed(false);
     return true;
   }
 
   remove(id: number): void {
+    this.remember();
     this.items = this.items.filter((m) => m.id !== id);
     if (this.selected === id) this.selected = null;
     this.host.changed(false);
@@ -757,6 +847,7 @@ export class Implants {
     this.grab = null;
     this.pending = null;
     this.focus = null;
+    this.history = [];
     this.labels.clear();
     this.worked.clear();
   }
@@ -872,8 +963,13 @@ export class Implants {
       const placing = this.pending?.im === im;
       const tip = placing ? null : this.tipHandle(view, pl, im);
       if (tip) Implants.drawHandle(ctx, tip.x, tip.y);
-      this.focus ??= view.frame.key;
-      if (view.frame.key !== this.focus) continue;
+      if (view.frame.key !== this.focus) {
+        // Not where its label lives, but a place the label could move to if that view has gone.
+        const along = Math.abs(dot(im.dir, pl.n)) < 0.5;
+        if (!this.spare || (along && !this.spare.along)) this.spare = { key: view.frame.key, along };
+        continue;
+      }
+      this.labelled = true;
       // Its size, which opens the size menu, and a cross to remove it: beside its topmost point.
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       const low = body.reduce((best, p) => (p[1] > best[1] ? p : best));

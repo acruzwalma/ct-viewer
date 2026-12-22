@@ -232,7 +232,7 @@ export class Viewer {
   private placedAt = 0;
   /** The plane the view along an implant showed when a drag inside it began. */
   private frozen: { eu: Vec3; ev: Vec3 } | null = null;
-  private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3 } | null = null;
+  private panoDrag: { part: 'body' | 'tip'; start: [number, number]; spot: { col: number; row: number; aside: number }; from: Vec3; press: [number, number]; moving: boolean } | null = null;
   /** The implant the cut view is looking along, if it is. */
   private alongImplant: number | null = null;
   /** The implant the cross-sections were last brought to. */
@@ -359,12 +359,20 @@ export class Viewer {
         const im = this.implants.begin(id, part);
         if (!im) return false;
         const from = part === 'tip' ? tipOf(im) : im.top;
-        this.panoDrag = { part, start: [col, row], spot: this.panoSpot(from), from: [...from] };
+        this.panoDrag = { part, start: [col, row], spot: this.panoSpot(from), from: [...from], press: [NaN, NaN], moving: false };
         return true;
       },
       implantDrag: (col, row, x, y) => {
         const d = this.panoDrag;
         if (!d) return;
+        if (!d.moving) {
+          // The same small allowance as on the other views: a click alone moves nothing.
+          if (Number.isNaN(d.press[0])) d.press = [x, y];
+          const far = Math.hypot(x - d.press[0], y - d.press[1]);
+          if (far < 3) return;
+          d.moving = true;
+          d.start = [d.start[0] + ((col - d.start[0]) * 3) / far, d.start[1] + ((row - d.start[1]) * 3) / far];
+        }
         // It moves as far as the pointer has, along the jaw and up or down, keeping its place
         // between cheek and tongue.
         const here = this.panoPlace(d.spot.col + col - d.start[0], d.spot.row + row - d.start[1], d.spot.aside);
@@ -1050,6 +1058,12 @@ export class Viewer {
     const sp = this.vol!.spacing;
     const voxel = (mm: Vec3) => mm.map((v, a) => v / sp[a]) as Vec3;
     return { kind: 'points', p: voxel(im.top), q: voxel(tipOf(im)), spin };
+  }
+
+  /** Takes back the last change to an implant. Returns false when there is nothing to take back. */
+  undoImplant(): boolean {
+    this.closeSizeMenu();
+    return this.implants.undo();
   }
 
   /**
@@ -2328,6 +2342,7 @@ export class Viewer {
     }
     this.panoPane.overlay(ctx, dpr);
     this.pane3d.overlay(ctx, dpr);
+    if (this.implants.settle()) this.invalidate();
   }
 
   private drawOverlay(p: Pane, dpr: number): void {

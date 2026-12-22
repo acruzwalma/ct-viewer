@@ -684,6 +684,11 @@ window.addEventListener('keydown', (e) => {
     closeMenus();
     viewer?.cancelMeasurement();
   }
+  // Ctrl+Z (Cmd+Z on a Mac) takes back the last change to an implant.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !helpDialog.open) {
+    if (viewer?.undoImplant()) e.preventDefault();
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
   const target = e.target as HTMLElement;
   if (target.tagName === 'SELECT' || target.tagName === 'INPUT') return;
