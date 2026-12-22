@@ -137,7 +137,9 @@ npm run dev
   it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
-  they run along it. They can be placed on the 3D model but not dragged there. On the model the
+  they run along it. On the 3D model an implant is dragged
+  across the picture, at the depth it is at, so it takes a turn of the model to move it the other
+  way; bone thickness cannot be judged there, only on the slices. On the model the
   parts with bone between them and the viewer are drawn faintly and the parts out in soft tissue
   or air solid; that test uses the reduced copy of the scan the model is drawn from, so it is a
   guide to what is covered, not a measurement of bone thickness. A

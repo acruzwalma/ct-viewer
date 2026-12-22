@@ -488,6 +488,18 @@ export class Viewer {
       },
       aimMm: (mm) => this.implants.aim(mm),
       aiming: () => this.implants.placing(),
+      implantsLoose: () => this.tool === 'crosshair' && !this.implants.placing() && !this.justPlaced(),
+      implantGrab: (id, part) => {
+        this.closeSizeMenu();
+        return this.implants.begin(id, part) !== null;
+      },
+      implantSlide: (top) => this.implants.slideTo(top),
+      implantTurn: (at) => {
+        this.implants.turnTo(at);
+        const im = this.implants.items.find((m) => m.id === this.implants.selected);
+        return im ? this.implants.tilt(im) : 0;
+      },
+      implantDrop: () => this.implants.pointerUp(),
       hasJaws: () => this.pano !== null,
       jawWhere: () => this.jawWhere(),
       jawsChanged: () => this.emitContext(),

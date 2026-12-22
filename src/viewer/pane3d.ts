@@ -3,7 +3,7 @@
 
 import type { Vec3 } from '../volume';
 import { drawImplant3D } from './implant3d';
-import { IMPLANT_COLOR, type AbutmentNow, type Implant } from './implants';
+import { IMPLANT_COLOR, Implants, tipOf, TURN_CURSOR, type AbutmentNow, type Implant } from './implants';
 import { Jaws, type JawPart, type JawWhere } from './jaws';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
@@ -23,6 +23,15 @@ export interface Host3D {
   /** While an implant is being placed, it points at this place on the model under the pointer. */
   aimMm(positionMm: Vec3): void;
   aiming(): boolean;
+  /** True when implants on the model can be picked up: the plain pointer is in use and none is being placed. */
+  implantsLoose(): boolean;
+  /** Takes hold of an implant's body or tip; false if it may not be moved now. */
+  implantGrab(id: number, part: 'body' | 'tip'): boolean;
+  /** Puts the top of the implant being held at a place (block millimetres). */
+  implantSlide(topMm: Vec3): void;
+  /** Turns the implant being held to point at a place, and returns how far it now leans (degrees). */
+  implantTurn(atMm: Vec3): number;
+  implantDrop(): void;
   /** Where the jaws are in the reduced copy of the scan, or null when no jaw curve was found. */
   jawWhere(): JawWhere | null;
   hasJaws(): boolean;
@@ -48,7 +57,12 @@ const VIEWPOINTS: [string, string, number, number][] = [
   ['I', 'From below', 0, -89],
 ];
 
-type Mode = 'rotate' | 'pan' | 'zoom' | 'level';
+type Mode = 'rotate' | 'pan' | 'zoom' | 'level' | 'implant';
+
+/** How far the pointer must move (pixels) before a press on an implant counts as dragging it. */
+const DRAG_PX = 3;
+/** How close to the round handle at an implant's tip (pixels) a press takes hold of it. */
+const HANDLE_PX = 11;
 
 const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -79,6 +93,14 @@ export class Pane3D {
   private shown: Uint8Array | null = null;
   /** True while clicks on the model move pieces from one jaw to the other. */
   fixing = false;
+  /** The implants as last drawn on the model: outline and tip handle in view pixels, nearest last. */
+  private onModel: { implant: Implant; body: [number, number][]; tip: [number, number] | null }[] = [];
+  /**
+   * The implant being dragged on the model. It moves in the plane of the picture: `from` is where
+   * the part that is held started (block millimetres), `anchor` where the pointer took hold (view
+   * pixels), and `handle` where the part itself was drawn then.
+   */
+  private held: { part: 'body' | 'tip'; top: Vec3; from: Vec3; anchor: [number, number]; handle: [number, number]; moving: boolean } | null = null;
   /** Unit directions of the block's i, j, k axes in patient space (left, posterior, superior). */
   private axes: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   private style: Style3D = 'bone';
@@ -301,6 +323,30 @@ export class Pane3D {
     return { origin: c.eye, dir: unit(add(add(c.forward, c.right, nx * TAN_HALF * aspect), c.up, ny * TAN_HALF)) };
   }
 
+  /** Where the line of sight through a point of the view meets the plane of the picture through a place. */
+  private onPicture(x: number, y: number, through: Vec3): Vec3 {
+    const { origin, dir } = this.ray(x, y);
+    const n = this.camera().forward;
+    return add(origin, dir, dot(add(through, origin, -1), n) / dot(dir, n));
+  }
+
+  /** The implant under a point of the view, and whether the point is on its tip handle or its body. */
+  private implantAt(x: number, y: number): { implant: Implant; part: 'body' | 'tip'; handle: [number, number] } | null {
+    for (const m of this.onModel) {
+      if (m.tip && Math.hypot(x - m.tip[0], y - m.tip[1]) <= HANDLE_PX) return { implant: m.implant, part: 'tip', handle: m.tip };
+    }
+    for (const m of this.onModel) {
+      let inside = false;
+      for (let a = 0, b = m.body.length - 1; a < m.body.length; b = a++) {
+        const [xa, ya] = m.body[a];
+        const [xb, yb] = m.body[b];
+        if (ya > y !== yb > y && x < ((xb - xa) * (y - ya)) / (yb - ya) + xa) inside = !inside;
+      }
+      if (inside) return { implant: m.implant, part: 'body', handle: [x, y] };
+    }
+    return null;
+  }
+
   /** First point along a ray where the scan reaches the level being shown, or null. */
   private pick(x: number, y: number): Vec3 | null {
     const v = this.volume!;
@@ -425,6 +471,12 @@ export class Pane3D {
       if (ev.button === 1 || ev.shiftKey) mode = 'pan';
       else if (ev.button === 2) mode = 'level';
       else if (ev.ctrlKey || ev.metaKey) mode = 'zoom';
+      // A press on an implant takes hold of it; anywhere else it turns the model as before.
+      const on = mode === 'rotate' && ev.button === 0 && !this.fixing && this.host.implantsLoose() ? this.implantAt(x, y) : null;
+      if (on && this.host.implantGrab(on.implant.id, on.part)) {
+        mode = 'implant';
+        this.held = { part: on.part, top: [...on.implant.top], from: on.part === 'tip' ? tipOf(on.implant) : [...on.implant.top], anchor: [x, y], handle: on.handle, moving: false };
+      }
       this.drag = { mode, x, y, travelled: 0 };
       ev.preventDefault();
     });
@@ -452,7 +504,30 @@ export class Pane3D {
         const hit = this.pick(x, y);
         if (hit) this.host.aimMm(hit);
       }
+      if (!d) {
+        const on = !this.fixing && this.host.implantsLoose() && !(ev.target as HTMLElement).closest?.('.pane-tools, .pane-views') ? this.implantAt(x, y) : null;
+        const cursor = on ? (on.part === 'tip' ? TURN_CURSOR : 'move') : '';
+        if (e.style.cursor !== cursor) e.style.cursor = cursor;
+      }
       if (!d || !known) return;
+      const h = this.held;
+      if (d.mode === 'implant' && h) {
+        if (!h.moving) {
+          // A click to select it, even with an unsteady hand, leaves it exactly where it was.
+          const far = Math.hypot(x - h.anchor[0], y - h.anchor[1]);
+          if (far < DRAG_PX) return;
+          h.moving = true;
+          h.anchor = [h.anchor[0] + ((x - h.anchor[0]) * DRAG_PX) / far, h.anchor[1] + ((y - h.anchor[1]) * DRAG_PX) / far];
+        }
+        // The held part follows the pointer across the picture, at the depth it started at.
+        const to = this.onPicture(h.handle[0] + x - h.anchor[0], h.handle[1] + y - h.anchor[1], h.from);
+        if (h.part === 'body') {
+          const start = this.onPicture(h.handle[0], h.handle[1], h.from);
+          this.host.implantSlide(add(h.top, add(to, start, -1)));
+          this.host.tag(this.rect.x + x, this.rect.y + y, 'Move');
+        } else this.host.tag(this.rect.x + x, this.rect.y + y, `Tilt ${Math.round(this.host.implantTurn(to))}°`);
+        return;
+      }
       const dx = x - d.x;
       const dy = y - d.y;
       d.x = x;
@@ -477,6 +552,10 @@ export class Pane3D {
       this.pointers.delete(ev.pointerId);
       if (this.pointers.size < 2) this.pinch = null;
       this.drag = null;
+      if (this.held) {
+        this.held = null;
+        this.host.implantDrop();
+      }
       this.host.tag(0, 0, null);
       // A press without movement is a click on the model: take the slice views there.
       if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
@@ -568,6 +647,7 @@ export class Pane3D {
     if (this.title.textContent !== title) this.title.textContent = title;
     const can = !!this.volume && this.host.hasJaws();
     if (this.partSelect.hidden === can) this.partSelect.hidden = !can;
+    this.onModel = [];
     if (!this.volume || this.rect.w < 2 || this.rect.h < 2) return;
     const c = this.camera();
     const rel = add(this.host.crosshairMm(), c.eye, -1);
@@ -603,6 +683,10 @@ export class Pane3D {
     for (const im of this.host.implants()) {
       const body = drawImplant3D(ctx, project, c.eye, im.implant, im.abutment, im.chosen, (p) => this.behindBone(p, c.eye));
       if (!body) continue;
+      // The selected implant carries the round handle at its tip that tilts it, as on the slices.
+      const tip = im.chosen && !this.host.aiming() ? project(tipOf(im.implant)) : null;
+      if (tip) Implants.drawHandle(ctx, tip[0], tip[1]);
+      this.onModel.push({ implant: im.implant, body, tip });
       const high = body.reduce((best, p) => (p[1] < best[1] ? p : best));
       ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'left';

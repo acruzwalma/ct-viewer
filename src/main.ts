@@ -169,6 +169,8 @@ function showTip(): void {
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three' && context.fixingJaws && currentTool === 'crosshair') {
     text = 'Click any piece that does not belong to this jaw: it moves to the other one  ·  Ctrl+Z takes it back  ·  drag still turns the model  ·  Esc when done';
+  } else if (context.over === 'three' && context.implant && currentTool === 'crosshair') {
+    text = 'Drag the implant to slide it across the picture  ·  drag the round handle at its tip to tilt it  ·  turn the model to move it the other way  ·  check it on the cross-sections';
   } else if (context.over === 'three') {
     text = measuring
       ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
