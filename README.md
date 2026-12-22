@@ -20,7 +20,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
-  appear straight. A slider turns that slice about the line. Dragging a line on a slice view
+  appear straight. The wheel or a slider turns that slice about the line, which stays put on screen. Dragging a line on a slice view
   gives a slice standing square to that view.
 - Measurements: distance, angle, and an ellipse region giving mean, spread, range and area.
   Each stays on its slice, can be adjusted or moved, and is listed in the top bar to jump back

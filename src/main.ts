@@ -37,7 +37,7 @@ const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
 let currentTool: Tool = 'crosshair';
-let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false };
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -165,7 +165,11 @@ function showTip(): void {
         ? 'Click one end on the model, then the other  ·  drag still turns it'
         : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
-  else if (context.over === 'cut' && currentTool === 'crosshair') text = 'Click to bring the slice views here  ·  wheel zooms  ·  measure here as on any view';
+  else if (context.over === 'cut' && currentTool === 'crosshair') {
+    text = context.cutThroughPoints
+      ? 'Wheel turns the cut about the line  ·  Ctrl-wheel zooms  ·  drag the orange squares to set the ends'
+      : 'Wheel slides the cut sideways  ·  Ctrl-wheel zooms  ·  click to bring the slice views here';
+  }
   else if (context.hasCut && currentTool === 'crosshair') text = 'Drag the orange squares to adjust the cut  ·  its length shows on the cut view';
   tip.textContent = text;
 }

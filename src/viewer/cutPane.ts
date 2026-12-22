@@ -57,8 +57,10 @@ export interface CutHost {
   close(): void;
   /** Moves one end (0 or 1) of a two-point cut to a new voxel position. */
   movePoint(index: 0 | 1, voxel: Vec3): void;
-  /** Turns a two-point cut about its line; `settled` is false while the slider is still moving. */
+  /** Turns a two-point cut about its line; `settled` is false while it is still being turned. */
   spin(degrees: number, settled: boolean): void;
+  /** Slides a cut drawn as a line sideways by a number of voxel-widths. */
+  slide(steps: number): void;
 }
 
 const SLOT = 4;
@@ -107,8 +109,17 @@ export class CutPane {
   private ends: [Point, Point] | null = null;
   private spinBox: HTMLElement;
   private spinInput: HTMLInputElement;
-  /** Which pair of points the view was last framed on, so adjusting them does not re-frame it. */
-  private framed = '';
+  /**
+   * For a two-point cut: the point in the scan (voxel coordinates) the view is centred on, and
+   * the size in millimetres it frames at 1x zoom. Both are set when the points are picked and
+   * then left alone, so turning the cut or nudging an end never moves or rescales the view.
+   */
+  private anchor3D: Vec3 | null = null;
+  private fit: [number, number] | null = null;
+  /** Where the view is centred in the current picture (millimetres across and down). */
+  private anchor: [number, number] = [0, 0];
+  private wheelAcc = 0;
+  private settle: number | null = null;
 
   constructor(grid: HTMLElement, private renderer: SliceRenderer, private host: CutHost) {
     const e = (this.el = child('div', 'pane cut-pane', grid));
@@ -121,11 +132,11 @@ export class CutPane {
     child('span', '', this.spinBox).textContent = 'Turn';
     this.spinInput = child('input', '', this.spinBox);
     this.spinInput.type = 'range';
-    this.spinInput.min = '-90';
-    this.spinInput.max = '90';
     this.spinInput.step = '1';
     this.spinInput.title = 'Turn the cut about the line between the two points';
     const spinValue = child('span', 'pane-spin-value', this.spinBox);
+    this.spinInput.min = '-180';
+    this.spinInput.max = '180';
     const turn = (settled: boolean) => {
       // Rest at upright when close to it.
       let v = Number(this.spinInput.value);
@@ -178,7 +189,7 @@ export class CutPane {
    * Sets the cut and rebuilds the slice through it. With `quick`, a two-point cut is built at
    * half detail, for use while it is being turned.
    */
-  setDef(def: CutDef | null, quick = false): void {
+  setDef(def: CutDef | null, quick = false, reframe = false): void {
     this.def = def;
     const vol = this.vol;
     this.spinBox.hidden = !isPoints(def);
@@ -186,16 +197,16 @@ export class CutPane {
       this.frame = null;
       this.image = null;
       this.ends = null;
-      this.framed = '';
+      this.anchor3D = this.fit = null;
       this.host.invalidate();
       return;
     }
     if (isPoints(def)) {
-      this.buildThroughPoints(vol, def, quick);
+      this.buildThroughPoints(vol, def, quick, reframe);
       return;
     }
     this.ends = null;
-    this.framed = '';
+    this.anchor3D = this.fit = null;
     const plane = panePlanes(vol).find((p) => p.kind === def.source)!;
     const { u, v, w } = plane;
     const sp = vol.spacing;
@@ -236,6 +247,7 @@ export class CutPane {
     this.mmPerRow = sp[w];
     this.cols = Math.max(2, Math.round((s1 - s0) / this.mmPerCol));
     this.rows = vol.dims[w];
+    this.anchor = [(this.cols * this.mmPerCol) / 2, (this.rows * this.mmPerRow) / 2];
     const n = this.cols * this.rows;
     if (!this.image || this.image.length !== n) this.image = new Int16Array(n);
 
@@ -279,7 +291,7 @@ export class CutPane {
   }
 
   /** Builds the slice through two picked points: the most upright plane holding them, then turned. */
-  private buildThroughPoints(vol: Volume, def: PointsCut, quick: boolean): void {
+  private buildThroughPoints(vol: Volume, def: PointsCut, quick: boolean, reframe: boolean): void {
     const sp = vol.spacing;
     const axial = panePlanes(vol).find((pl) => pl.kind === 'axial')!;
     // Patient directions along the scan's own axes: up, the patient's left, and backward.
@@ -291,22 +303,28 @@ export class CutPane {
     const P: Vec3 = [def.p[0] * sp[0], def.p[1] * sp[1], def.p[2] * sp[2]];
     const Q: Vec3 = [def.q[0] * sp[0], def.q[1] * sp[1], def.q[2] * sp[2]];
     const d = unit3([Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]]);
-    // Second direction in the plane: as near upright as the line allows (or front-to-back for a vertical line).
-    let e = mix3(up, 1, d, -dot3(up, d));
-    if (Math.hypot(...e) < 0.05) e = mix3(back, 1, d, -dot3(back, d));
-    e = unit3(e);
-    const turn = (def.spin * Math.PI) / 180;
-    e = mix3(e, Math.cos(turn), cross3(d, e), Math.sin(turn));
-    const n = unit3(cross3(d, e));
+    // Second direction in the plane before any turning: as near upright as the line allows (or
+    // front-to-back for a vertical line).
+    let e0 = mix3(up, 1, d, -dot3(up, d));
+    if (Math.hypot(...e0) < 0.05) e0 = mix3(back, 1, d, -dot3(back, d));
+    e0 = unit3(e0);
+    const n0 = unit3(cross3(d, e0));
+    // Picture axes for the unturned plane: up the screen is the patient's "up" within it, so the
+    // anatomy is the right way round and the line shows at its true tilt.
+    let ev0 = mix3(up, 1, n0, -dot3(up, n0));
+    if (Math.hypot(...ev0) < 0.05) ev0 = e0;
+    ev0 = unit3(ev0);
+    let eu0 = cross3(ev0, n0);
+    const toLeft = dot3(eu0, left);
+    if (Math.abs(toLeft) > 0.1 ? toLeft < 0 : dot3(eu0, back) < 0) eu0 = [-eu0[0], -eu0[1], -eu0[2]];
 
-    // Picture axes: up the screen is the patient's "up" as seen within the plane, so anatomy stays
-    // the right way round and the line between the points shows at its true tilt.
-    let ev = mix3(up, 1, n, -dot3(up, n));
-    if (Math.hypot(...ev) < 0.05) ev = e;
-    ev = unit3(ev);
-    let eu = cross3(ev, n);
-    const toLeft = dot3(eu, left);
-    if (Math.abs(toLeft) > 0.1 ? toLeft < 0 : dot3(eu, back) < 0) eu = [-eu[0], -eu[1], -eu[2]];
+    // Turning swings the second direction about the line. The picture axes keep the same
+    // relation to the line as before, so on screen the line stays exactly where it was, at the
+    // same tilt, and only what surrounds it changes.
+    const turn = (def.spin * Math.PI) / 180;
+    const e = mix3(e0, Math.cos(turn), cross3(d, e0), Math.sin(turn));
+    const eu = mix3(d, dot3(eu0, d), e, dot3(eu0, e0));
+    const ev = mix3(d, dot3(ev0, d), e, dot3(ev0, e0));
 
     // The picture covers everything the plane crosses inside the scan.
     let s0 = Infinity;
@@ -381,19 +399,17 @@ export class CutPane {
     }
     this.dirty = true;
 
-    // Frame a newly picked pair so both ends and some bone around them fill the view.
-    const pair = [...def.p, ...def.q].map((v) => v.toFixed(1)).join(',');
-    if (pair !== this.framed && this.rect.w > 2) {
-      this.framed = pair;
-      const [w, h] = this.size();
+    // A newly picked pair is framed so both ends and some bone around them fill the view. After
+    // that the view stays centred on the same point of the scan, whatever is turned or adjusted.
+    if (reframe || !this.anchor3D || !this.fit) {
       const [a0, a1] = this.ends;
-      const wantW = Math.abs(a1[0] - a0[0]) + 50;
-      const wantH = Math.abs(a1[1] - a0[1]) + 50;
-      const base = Math.min(this.rect.w / w, this.rect.h / h) * 0.96;
-      this.zoom = clamp(Math.min(this.rect.w / wantW, this.rect.h / wantH) / base, 1, MAX_ZOOM);
-      this.panX = (a0[0] + a1[0]) / 2 - w / 2;
-      this.panY = h - (a0[1] + a1[1]) / 2 - h / 2;
+      this.anchor3D = [(def.p[0] + def.q[0]) / 2, (def.p[1] + def.q[1]) / 2, (def.p[2] + def.q[2]) / 2];
+      this.fit = [Math.abs(a1[0] - a0[0]) + 50, Math.abs(a1[1] - a0[1]) + 50];
+      this.zoom = 1;
+      this.panX = this.panY = 0;
     }
+    const at: Vec3 = [this.anchor3D[0] * sp[0] - origin[0], this.anchor3D[1] * sp[1] - origin[1], this.anchor3D[2] * sp[2] - origin[2]];
+    this.anchor = [dot3(at, eu), this.rows * px - dot3(at, ev)];
     if (def.spin !== Number(this.spinInput.value)) this.spinInput.value = String(def.spin);
     this.spinBox.querySelector('.pane-spin-value')!.textContent = `${def.spin}°`;
     this.host.invalidate();
@@ -416,15 +432,14 @@ export class CutPane {
   }
 
   private scale(): number {
-    const [w, h] = this.size();
+    const [w, h] = this.fit ?? this.size();
     return Math.min(this.rect.w / w, this.rect.h / h) * 0.96 * this.zoom;
   }
 
   /** View pixel to picture millimetres (across, down). */
   private toImage(x: number, y: number): [number, number] {
-    const [w, h] = this.size();
     const s = this.scale();
-    return [(x - this.rect.w / 2) / s + w / 2 + this.panX, (y - this.rect.h / 2) / s + h / 2 + this.panY];
+    return [(x - this.rect.w / 2) / s + this.anchor[0] + this.panX, (y - this.rect.h / 2) / s + this.anchor[1] + this.panY];
   }
 
   private toPlane(x: number, y: number): Point {
@@ -433,10 +448,9 @@ export class CutPane {
   }
 
   private toScreen(a: number, b: number): [number, number] {
-    const [w, h] = this.size();
     const s = this.scale();
-    const v = this.flip ? h - b : b;
-    return [(a - w / 2 - this.panX) * s + this.rect.w / 2, (v - h / 2 - this.panY) * s + this.rect.h / 2];
+    const v = this.flip ? this.size()[1] - b : b;
+    return [(a - this.anchor[0] - this.panX) * s + this.rect.w / 2, (v - this.anchor[1] - this.panY) * s + this.rect.h / 2];
   }
 
   /** The picture's extent in the plane's millimetres. */
@@ -591,12 +605,40 @@ export class CutPane {
     e.addEventListener(
       'wheel',
       (ev) => {
-        if (!this.frame) return;
+        const def = this.def;
+        if (!this.frame || !def) return;
         ev.preventDefault();
         const [x, y] = this.local(ev);
         const px = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 400 : ev.deltaY;
-        // A cut has no neighbouring slices to step through, so the wheel zooms.
-        this.zoomAt(x, y, Math.exp(-clamp(px, -40, 40) * 0.01));
+        if (ev.ctrlKey || ev.metaKey) {
+          this.zoomAt(x, y, Math.exp(-clamp(px, -40, 40) * 0.01));
+          return;
+        }
+        // As on the slice views, the wheel moves through the scan and Ctrl-wheel zooms. Here
+        // "through" means turning a two-point cut about its line, or sliding a drawn cut sideways.
+        let steps: number;
+        if (Math.abs(px) >= 40) {
+          steps = Math.sign(px) * Math.max(1, Math.round(Math.abs(px) / 100));
+          this.wheelAcc = 0;
+        } else {
+          this.wheelAcc += px;
+          steps = Math.trunc(this.wheelAcc / 16);
+          this.wheelAcc -= steps * 16;
+        }
+        if (!steps) return;
+        if (!isPoints(def)) {
+          this.host.slide(steps);
+          return;
+        }
+        // Three degrees a notch, all the way round. Drawn at half detail until the wheel rests.
+        let spin = def.spin + steps * 3;
+        spin = ((((spin + 180) % 360) + 360) % 360) - 180;
+        this.host.spin(spin, false);
+        if (this.settle !== null) clearTimeout(this.settle);
+        this.settle = window.setTimeout(() => {
+          this.settle = null;
+          if (isPoints(this.def)) this.host.spin(this.def.spin, true);
+        }, 220);
       },
       { passive: false },
     );

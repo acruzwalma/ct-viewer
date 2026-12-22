@@ -36,6 +36,8 @@ export interface Context {
   hasCut: boolean;
   /** True after the first of a cut's two points has been picked. */
   picking: boolean;
+  /** True when the cut on screen goes through two picked points (it can be turned). */
+  cutThroughPoints: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -270,6 +272,15 @@ export class Viewer {
         const def = this.cutPane.def;
         if (isPoints(def)) this.setCut({ ...def, spin: degrees }, !settled);
       },
+      slide: (steps) => {
+        const def = this.cutPane.def;
+        if (!def || isPoints(def)) return;
+        // Sideways means across the line, within the view it was drawn on, a voxel-width at a time.
+        const len = Math.hypot(def.b[0] - def.a[0], def.b[1] - def.a[1]) || 1;
+        const by = steps * Math.min(...this.vol!.spacing);
+        const shift: Point = [(-(def.b[1] - def.a[1]) / len) * by, ((def.b[0] - def.a[0]) / len) * by];
+        this.setCut({ ...def, a: [def.a[0] + shift[0], def.a[1] + shift[1]], b: [def.b[0] + shift[0], def.b[1] + shift[1]] });
+      },
       invalidate: () => this.invalidate(),
       tag: (x, y, text) => {
         this.tag.hidden = text === null;
@@ -497,6 +508,7 @@ export class Viewer {
       pendingAngle: this.marks.awaiting(),
       hasCut: this.cutOn,
       picking: this.cutPick !== null,
+      cutThroughPoints: this.cutOn && isPoints(this.cutPane.def),
     };
     const key = JSON.stringify(context);
     if (key === this.lastContext) return;
@@ -627,7 +639,7 @@ export class Viewer {
     const cb = m.points.reduce((s, p) => s + p[1], 0) / m.points.length;
     const next = [0, 1, 2].map((a) => Math.floor(f.o[a] + ca * f.eu[a] + cb * f.ev[a])) as Vec3;
     const home = f.home as { cut?: CutDef };
-    if (home.cut) this.setCut(home.cut);
+    if (home.cut) this.setCut(home.cut, false, true);
     this.marks.selected = id;
     this.moveCross(next);
     this.events.onMeasurements(this.marks.summary());
@@ -683,14 +695,17 @@ export class Viewer {
       this.emitContext();
       return;
     }
-    this.setCut({ kind: 'points', p: first, q: voxel, spin: 0 });
+    this.setCut({ kind: 'points', p: first, q: voxel, spin: 0 }, false, true);
     this.setTool('crosshair');
     this.emitContext();
   }
 
-  /** Shows a cut, or removes it with null. `quick` builds a two-point cut at half detail. */
-  private setCut(def: CutDef | null, quick = false): void {
-    this.cutPane.setDef(def, quick);
+  /**
+   * Shows a cut, or removes it with null. `quick` builds a two-point cut at half detail;
+   * `reframe` centres and sizes the cut view on a newly picked pair of points.
+   */
+  private setCut(def: CutDef | null, quick = false, reframe = false): void {
+    this.cutPane.setDef(def, quick, reframe);
     const on = !!def && cutLength(def, this.vol!.spacing) >= (isPoints(def) ? 1 : 2);
     if (on !== this.cutOn || (on && (this.panoOn || this.threeOn))) {
       this.cutOn = on;
