@@ -10,6 +10,7 @@ import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef,
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
 import { Measurements, type Frame, type Marks, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
+import type { JawWhere } from './jaws';
 import { PanoPane } from './panoPane';
 import { SectionPane } from './sectionPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
@@ -46,6 +47,8 @@ export interface Context {
   alongImplant: boolean;
   /** True between the two clicks that place an implant. */
   placing: boolean;
+  /** True while clicks on the 3D model move pieces from one jaw to the other. */
+  fixingJaws: boolean;
 }
 
 const COLORS: Record<PaneKind, string> = {
@@ -485,6 +488,9 @@ export class Viewer {
       },
       aimMm: (mm) => this.implants.aim(mm),
       aiming: () => this.implants.placing(),
+      hasJaws: () => this.pano !== null,
+      jawWhere: () => this.jawWhere(),
+      jawsChanged: () => this.emitContext(),
       cutMarks: () => {
         const def = this.cutPane.def;
         const sp = this.vol!.spacing;
@@ -699,6 +705,7 @@ export class Viewer {
       implant: this.implants.selected !== null,
       alongImplant: this.cutOn && this.alongImplant !== null,
       placing: this.implants.placing(),
+      fixingJaws: this.pane3d?.fixing ?? false,
     };
     const key = JSON.stringify(context);
     if (key === this.lastContext) return;
@@ -843,6 +850,7 @@ export class Viewer {
   cancelMeasurement(): void {
     this.marks.cancel();
     this.closeSizeMenu();
+    this.pane3d.setFixing(false);
     // An implant whose tip has not been clicked yet is dropped; the tool stays for another go.
     if (this.implants.cancel()) return;
     if (this.implants.selected !== null) {
@@ -1060,10 +1068,38 @@ export class Viewer {
     return { kind: 'points', p: voxel(im.top), q: voxel(tipOf(im)), spin };
   }
 
-  /** Takes back the last change to an implant. Returns false when there is nothing to take back. */
-  undoImplant(): boolean {
+  /**
+   * Takes back the last change: a piece moved between the jaws while that is being fixed,
+   * otherwise the last change to an implant. Returns false when there is nothing to take back.
+   */
+  undo(): boolean {
+    if (this.pane3d.fixing) return this.pane3d.undoFix();
     this.closeSizeMenu();
     return this.implants.undo();
+  }
+
+  /** Where the jaws are in the reduced copy of the scan the 3D model is drawn from. */
+  private jawWhere(): JawWhere | null {
+    const vol = this.vol;
+    const pano = this.pano;
+    const small = this.vol3d;
+    const plane = this.panes[0].plane;
+    if (!vol || !pano || !small || !plane) return null;
+    const { u, v, w, flipW } = plane;
+    const f = Math.round(vol.dims[0] / small.dims[0]);
+    const bite = (pano.biteSlice + 0.5) / f - 0.5;
+    // The jaw curve at every height the separation looks at: 32 mm either side of the bite.
+    const reach = Math.ceil(32 / small.voxelMm[w]);
+    const w0 = Math.max(0, Math.round(bite) - reach);
+    const w1 = Math.min(small.dims[w] - 1, Math.round(bite) + reach);
+    const lines: Float32Array[] = [];
+    for (let k = w0; k <= w1; k++) {
+      const centre = pano.outline(clamp(Math.round((k + 0.5) * f), 0, vol.dims[w] - 1)).centre;
+      const line = new Float32Array(centre.length);
+      for (let q = 0; q < centre.length; q++) line[q] = centre[q] / f;
+      lines.push(line);
+    }
+    return { axes: [u, v, w], up: flipW ? 1 : -1, bite, w0, lines };
   }
 
   /**

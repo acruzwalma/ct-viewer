@@ -4,6 +4,7 @@
 import type { Vec3 } from '../volume';
 import { drawImplant3D } from './implant3d';
 import { IMPLANT_COLOR, type AbutmentNow, type Implant } from './implants';
+import { Jaws, type JawPart, type JawWhere } from './jaws';
 import { unitToValue, type View3D, type Volume3D, type VolumeRenderer } from './volume3d';
 
 export interface Host3D {
@@ -22,6 +23,11 @@ export interface Host3D {
   /** While an implant is being placed, it points at this place on the model under the pointer. */
   aimMm(positionMm: Vec3): void;
   aiming(): boolean;
+  /** Where the jaws are in the reduced copy of the scan, or null when no jaw curve was found. */
+  jawWhere(): JawWhere | null;
+  hasJaws(): boolean;
+  /** Called when the part shown, or the fixing of it, changes. */
+  jawsChanged(): void;
 }
 
 export type Style3D = 'bone' | 'skin' | 'dense' | 'xray';
@@ -63,7 +69,16 @@ export class Pane3D {
   rect = { x: 0, y: 0, w: 0, h: 0 };
   private title: HTMLElement;
   private styleSelect: HTMLSelectElement;
+  private partSelect: HTMLSelectElement;
+  private fixButton: HTMLButtonElement;
+  private undoButton: HTMLButtonElement;
   private volume: Volume3D | null = null;
+  private jaws = new Jaws(() => this.jawsMoved());
+  /** Which part of the scan the model shows, and the copy with only that part when it is not all of it. */
+  private part: JawPart = 'all';
+  private shown: Uint8Array | null = null;
+  /** True while clicks on the model move pieces from one jaw to the other. */
+  fixing = false;
   /** Unit directions of the block's i, j, k axes in patient space (left, posterior, superior). */
   private axes: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   private style: Style3D = 'bone';
@@ -89,6 +104,25 @@ export class Pane3D {
     this.title = child('div', 'pane-title', child('div', 'pane-head', e));
 
     const tools = child('div', 'pane-tools', e);
+    this.fixButton = child('button', 'pane-btn pane-btn-text', tools);
+    this.fixButton.textContent = 'Fix';
+    this.fixButton.title = 'Fix the separation: click any piece that does not belong to this jaw, and it moves to the other one';
+    this.fixButton.hidden = true;
+    this.fixButton.addEventListener('click', () => this.setFixing(!this.fixing));
+    this.undoButton = child('button', 'pane-btn pane-btn-text', tools);
+    this.undoButton.textContent = 'Undo';
+    this.undoButton.title = 'Take back the last piece moved (Ctrl+Z)';
+    this.undoButton.hidden = true;
+    this.undoButton.addEventListener('click', () => this.undoFix());
+    this.partSelect = child('select', 'pane-select', tools);
+    this.partSelect.title = 'Which part of the scan to show';
+    this.partSelect.hidden = true;
+    for (const [value, label] of [['all', 'Everything'], ['lower', 'Lower jaw'], ['upper', 'Upper jaw']]) {
+      const o = child('option', '', this.partSelect);
+      o.value = value;
+      o.textContent = label;
+    }
+    this.partSelect.addEventListener('change', () => this.setPart(this.partSelect.value as JawPart));
     this.styleSelect = child('select', 'pane-select', tools);
     this.styleSelect.title = 'What to show';
     for (const [value, label] of [['bone', 'Bone'], ['skin', 'Skin'], ['dense', 'Teeth and metal'], ['xray', 'X-ray']]) {
@@ -133,6 +167,12 @@ export class Pane3D {
   setVolume(volume: Volume3D | null, axes: [Vec3, Vec3, Vec3]): void {
     this.volume = volume;
     this.axes = axes;
+    this.jaws.stop();
+    this.part = 'all';
+    this.shown = null;
+    this.fixing = false;
+    this.partSelect.value = 'all';
+    this.controls();
     this.renderer.setVolume(volume);
     if (volume) {
       const radius = Math.hypot(...volume.sizeMm) / 2;
@@ -153,6 +193,62 @@ export class Pane3D {
     this.target = [0, 0, 0];
     this.shift = 0;
     this.changed();
+  }
+
+  // ---- the jaws as separate parts --------------------------------------------------------
+
+  /**
+   * Shows all of the scan, or one jaw. The first time a jaw is asked for, the two are separated
+   * in the background (about a second); the model shows everything until that is done.
+   */
+  setPart(part: JawPart): void {
+    if (!this.volume) return;
+    this.part = part;
+    this.partSelect.value = part;
+    if (part === 'all') this.fixing = false;
+    else if (!this.jaws.started) {
+      const where = this.host.jawWhere();
+      if (where) this.jaws.start(this.volume, where);
+      else this.part = this.partSelect.value = 'all';
+    }
+    this.jawsMoved();
+  }
+
+  /** Turns on or off the mode in which a click on the model moves the piece under it to the other jaw. */
+  setFixing(on: boolean): void {
+    on = on && this.part !== 'all' && this.jaws.ready;
+    if (on === this.fixing) return;
+    this.fixing = on;
+    this.jawsMoved();
+  }
+
+  /** Takes back the last piece moved. Returns false when fixing is off or there is nothing to take back. */
+  undoFix(): boolean {
+    return this.fixing && this.jaws.undo();
+  }
+
+  /** Puts the right copy of the scan on the graphics card, and the controls in step with it. */
+  private jawsMoved(): void {
+    const v = this.volume;
+    if (v) {
+      const data = this.jaws.only(this.part);
+      if (data !== this.shown) {
+        this.shown = data;
+        this.renderer.setVolume(data ? { ...v, data } : v);
+        this.stale = true;
+      }
+    }
+    this.controls();
+    this.host.jawsChanged();
+    this.host.invalidate();
+  }
+
+  private controls(): void {
+    const ready = this.part !== 'all' && this.jaws.ready;
+    this.fixButton.hidden = !ready;
+    this.fixButton.setAttribute('aria-pressed', String(this.fixing));
+    this.undoButton.hidden = !(this.fixing && this.jaws.corrections > 0);
+    this.el.classList.toggle('fixing', this.fixing);
   }
 
   // ---- camera ---------------------------------------------------------------------------
@@ -221,6 +317,8 @@ export class Pane3D {
     }
     const step = Math.min(...v.voxelMm) * 0.5;
     const [ni, nj, nk] = v.dims;
+    // What is on screen: with one jaw shown, a click goes through where the other was.
+    const data = this.shown ?? v.data;
     let best = -1;
     let bestAt: Vec3 | null = null;
     for (let t = near; t < far; t += step) {
@@ -229,7 +327,7 @@ export class Pane3D {
       const j = Math.floor(p[1] / v.voxelMm[1]);
       const k = Math.floor(p[2] / v.voxelMm[2]);
       if (i < 0 || j < 0 || k < 0 || i >= ni || j >= nj || k >= nk) continue;
-      const value = v.data[i + ni * (j + nj * k)];
+      const value = data[i + ni * (j + nj * k)];
       if (look.mode === 0) {
         if (value >= level) return p;
       } else if (value > best) {
@@ -252,13 +350,14 @@ export class Pane3D {
     const dir = unit(add(eye, from, -1));
     const step = Math.min(...v.voxelMm);
     const [ni, nj, nk] = v.dims;
+    const data = this.shown ?? v.data;
     for (let t = step; t < 80; t += step) {
       const i = Math.floor((from[0] + dir[0] * t) / v.voxelMm[0]);
       const j = Math.floor((from[1] + dir[1] * t) / v.voxelMm[1]);
       const k = Math.floor((from[2] + dir[2] * t) / v.voxelMm[2]);
       // Past the edge of the scan there is nothing more in the way.
       if (i < 0 || j < 0 || k < 0 || i >= ni || j >= nj || k >= nk) return false;
-      if (v.data[i + ni * (j + nj * k)] >= level) return true;
+      if (data[i + ni * (j + nj * k)] >= level) return true;
     }
     return false;
   }
@@ -382,7 +481,16 @@ export class Pane3D {
       // A press without movement is a click on the model: take the slice views there.
       if (d && d.mode === 'rotate' && d.travelled < 4 && ev.type === 'pointerup' && this.volume) {
         const hit = this.pick(d.x, d.y);
-        if (hit) this.host.navigateMm(hit);
+        if (hit && this.fixing && this.part !== 'all' && this.host.tool() === 'crosshair' && !this.host.aiming()) {
+          // Fixing the separation: the piece under the pointer moves to the other jaw.
+          const mm = this.volume.voxelMm;
+          const dir = this.ray(d.x, d.y).dir;
+          this.jaws.correct({
+            at: [Math.floor(hit[0] / mm[0]), Math.floor(hit[1] / mm[1]), Math.floor(hit[2] / mm[2])],
+            dir: unit([dir[0] / mm[0], dir[1] / mm[1], dir[2] / mm[2]]),
+            to: this.part === 'lower' ? 2 : 1,
+          });
+        } else if (hit) this.host.navigateMm(hit);
       }
     };
     e.addEventListener('pointerup', end);
@@ -449,8 +557,17 @@ export class Pane3D {
 
   /** Title, and a marker where the slice crosshair sits in the 3D view. */
   overlay(ctx: CanvasRenderingContext2D, dpr: number): void {
-    const title = this.volume ? '3D' : '3D  ·  preparing…';
+    const name = this.part === 'lower' ? 'Lower jaw' : 'Upper jaw';
+    const title = !this.volume
+      ? '3D  ·  preparing…'
+      : this.part === 'all'
+        ? '3D'
+        : !this.jaws.ready
+          ? '3D  ·  separating the jaws…'
+          : `3D  ·  ${name}${this.jaws.busy ? '  ·  updating…' : ''}`;
     if (this.title.textContent !== title) this.title.textContent = title;
+    const can = !!this.volume && this.host.hasJaws();
+    if (this.partSelect.hidden === can) this.partSelect.hidden = !can;
     if (!this.volume || this.rect.w < 2 || this.rect.h < 2) return;
     const c = this.camera();
     const rel = add(this.host.crosshairMm(), c.eye, -1);

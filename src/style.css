@@ -1208,6 +1208,23 @@ kbd {
   color: #ff8cc6;
 }
 
+/* Small buttons on a view that carry a word, not an icon */
+.pane-btn-text {
+  width: auto;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.pane-btn-text[aria-pressed='true'] {
+  background: var(--accent);
+  color: #0b0d10;
+}
+
+.three-pane.fixing {
+  cursor: crosshair;
+}
+
 .dropzone {
   position: absolute;
   inset: 8px;

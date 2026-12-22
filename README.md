@@ -23,6 +23,12 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
+- The jaws as separate parts: a menu on the 3D view shows everything, the lower jaw alone, or the
+  upper jaw and skull alone. The two are separated the first time a jaw is asked for, in the
+  background, in about half a second: marks for each jaw are grown through the bone, thickest
+  bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
+  up with the wrong jaw, Fix and a click on that piece move it to the other one; Ctrl+Z or Undo
+  takes a click back.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a
@@ -99,6 +105,7 @@ npm run dev
 | `src/viewer/viewer.ts` | The three views, layout and all pointer, wheel, touch input |
 | `src/viewer/measure.ts` | Distance, angle and region measurements on any plane: maths, drawing, editing |
 | `src/viewer/implants.ts` | Virtual implants: the object, where a plane cuts it, dragging and drawing |
+| `src/viewer/jaws.ts`, `jaws.worker.ts` | Separating the lower jaw from the rest of the skull, and the corrections to it |
 | `src/viewer/implant3d.ts` | How an implant and its abutment are drawn on the 3D model: a tapered, threaded metal shape |
 | `src/viewer/cutPane.ts` | The cut view: a slice along a drawn line |
 | `src/recent.ts` | Remembers the last opened folder, if asked to (file-system handle in IndexedDB) |
@@ -121,6 +128,13 @@ npm run dev
   3.5 mm from the bite. It ran within 1 to 2 mm of the middle of the molar crowns on the test
   scans; it has not been checked against the cingulum of front teeth or in a jaw with no teeth.
   "Upright" is the scan's own vertical, so a tilted head tilts it. Abutments are one generic 3 mm shape.
+- The jaw separation works on the reduced copy of the scan the 3D model is drawn from (about
+  0.5 mm), and it follows bone and tooth as the Bone level sees them. Where upper and lower
+  teeth bite tightly together the surface between them is stepped, and part of a crown can end
+  up with the wrong jaw; metal fillings and crowns add streaks there. Third molars beyond the
+  tooth-bearing part of the jaw curve, and joints with no visible gap, are the other places to
+  check. Fix is for those. It needs the jaw curve the panoramic finds, so a scan with no jaws in
+  it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
   they run along it. They can be placed on the 3D model but not dragged there. On the model the
@@ -145,7 +159,7 @@ The owner's list of future features, in the order they were asked for:
 5. Comparing two scans of the same patient from different dates, aligned and overlaid to show
    change, such as bone height around an implant
 6. Viewing the scan in 3D in XR glasses (Xreal Aura)
-7. 3D: separating the mandible from the rest of the skull automatically
+7. 3D: separating the mandible from the rest of the skull automatically: built (see above)
 8. Implant outline placed by hand: built (see above). It is stored as a 3D object (position,
    direction, diameter, length) so that items 1, 3 and 5 can build on it
 9. Segmenting out the teeth, then working out the ideal positions for implants in the bone that

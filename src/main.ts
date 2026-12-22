@@ -39,7 +39,7 @@ const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
 let currentTool: Tool = 'crosshair';
-let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false, placing: false };
+let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false, placing: false, fixingJaws: false };
 
 const params = new URLSearchParams(location.search);
 const forceHalf = params.has('half') ? params.get('half') !== '0' : undefined;
@@ -167,7 +167,9 @@ function showTip(): void {
           ? 'Drag the implant to slide it along the jaw  ·  drag the round handle at its tip to tilt it  ·  click elsewhere to move the cross-sections'
           : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
-  else if (context.over === 'three') {
+  else if (context.over === 'three' && context.fixingJaws && currentTool === 'crosshair') {
+    text = 'Click any piece that does not belong to this jaw: it moves to the other one  ·  Ctrl+Z takes it back  ·  drag still turns the model  ·  Esc when done';
+  } else if (context.over === 'three') {
     text = measuring
       ? 'This tool does not work on the 3D view  ·  click a point to bring the slice views there'
       : currentTool === 'cut'
@@ -684,9 +686,9 @@ window.addEventListener('keydown', (e) => {
     closeMenus();
     viewer?.cancelMeasurement();
   }
-  // Ctrl+Z (Cmd+Z on a Mac) takes back the last change to an implant.
+  // Ctrl+Z (Cmd+Z on a Mac) takes back the last change to an implant, or the last piece moved between the jaws.
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !helpDialog.open) {
-    if (viewer?.undoImplant()) e.preventDefault();
+    if (viewer?.undo()) e.preventDefault();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
