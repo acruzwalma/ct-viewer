@@ -147,8 +147,8 @@ export class Pane3D {
     const tools = child('div', 'pane-tools', e);
     this.fixButton = child('button', 'pane-btn pane-btn-text', tools);
     this.fixButton.dataset.act = 'fix';
-    this.fixButton.textContent = 'Fix';
-    this.fixButton.title = 'Fix the separation: click any piece that does not belong to this jaw, and it moves to the other one';
+    this.fixButton.textContent = 'Adjust segmentation';
+    this.fixButton.title = 'Adjust the separation of the jaws: click any piece that does not belong to this jaw, and it moves to the other one';
     this.fixButton.hidden = true;
     this.fixButton.addEventListener('click', () => this.setFixing(!this.fixing));
     this.undoButton = child('button', 'pane-btn pane-btn-text', tools);
@@ -459,7 +459,9 @@ export class Pane3D {
     // Yaw 0 puts the camera in front of the face (patient anterior is -y), looking back at it.
     const out: Vec3 = [Math.sin(y) * Math.cos(p), -Math.cos(y) * Math.cos(p), Math.sin(p)];
     const forward = scale(out, -1);
-    const level = unit(cross(forward, [0, 0, 1]));
+    // The level direction across the picture depends on yaw alone, so the camera can be carried
+    // right over the top of the head or under the chin and round the other side without a jump.
+    const level: Vec3 = [Math.cos(y), Math.sin(y), 0];
     const upright = cross(level, forward);
     // Roll turns the picture about the line of sight. It is zero except after looking down a path.
     const r = (this.roll * Math.PI) / 180;
@@ -711,8 +713,12 @@ export class Pane3D {
         }
         // With the picture rolled, the drag is read the way it looks on screen.
         const r = (this.roll * Math.PI) / 180;
-        this.yaw -= (dx * Math.cos(r) + dy * Math.sin(r)) * 0.4;
-        this.pitch = clamp(this.pitch + (dy * Math.cos(r) - dx * Math.sin(r)) * 0.4, -89, 89);
+        // Past the top or the bottom the model is seen upside down, and a sideways drag is read
+        // the other way so that it still follows the pointer.
+        const over = Math.cos((this.pitch * Math.PI) / 180) < 0 ? -1 : 1;
+        this.yaw -= (dx * Math.cos(r) + dy * Math.sin(r)) * 0.4 * over;
+        // There is no stop: it keeps turning as far as it is dragged.
+        this.pitch = ((((this.pitch + (dy * Math.cos(r) - dx * Math.sin(r)) * 0.4 + 180) % 360) + 360) % 360) - 180;
         this.nudge();
       } else if (d.mode === 'pan') this.panBy(dx, dy);
       else if (d.mode === 'zoom') this.zoomBy(Math.exp(-dy * 0.01));

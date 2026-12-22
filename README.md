@@ -43,7 +43,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   turns the view round to look along the same path at the opposing teeth. The two jaws are separated in the
   background shortly after the 3D view first opens, in about half a second: marks for each jaw are grown through the bone, thickest
   bone first, so they meet at the jaw joints and at the contacts between teeth. Where a piece ends
-  up with the wrong jaw, Fix and a click on that piece move it to the other one; Ctrl+Z or Undo
+  up with the wrong jaw, “Adjust segmentation” and a click on that piece move it to the other one; Ctrl+Z or Undo
   takes a click back.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
@@ -150,7 +150,7 @@ npm run dev
   teeth bite tightly together the surface between them is stepped, and part of a crown can end
   up with the wrong jaw; metal fillings and crowns add streaks there. Third molars beyond the
   tooth-bearing part of the jaw curve, and joints with no visible gap, are the other places to
-  check. Fix is for those. It needs the jaw curve the panoramic finds, so a scan with no jaws in
+  check. “Adjust segmentation” is for those. It needs the jaw curve the panoramic finds, so a scan with no jaws in
   it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
 - Implants are one generic shape in the style of current tapered designs (a tapered core, a
   deepening spiral thread, a collar), not any manufacturer's; the slices draw its thread where
