@@ -962,6 +962,8 @@ export class Viewer {
   /** Shows or hides the outlines of the sinuses; hidden, implants are not measured against them either. */
   setSinusShown(on: boolean): void {
     this.sinus.shown = on;
+    // (With no scan open there is nothing to list or draw: the page sets these as it starts, before its list exists.)
+    if (!this.vol) return;
     this.events.onMeasurements(this.listed());
     this.invalidate();
   }
@@ -969,6 +971,7 @@ export class Viewer {
   /** Shows or hides the nerve canals, without changing how they stand. */
   setNerveShown(on: boolean): void {
     this.nerve.shown = on;
+    if (!this.vol) return;
     this.events.onMeasurements(this.listed());
     this.invalidate();
   }

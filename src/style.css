@@ -1109,6 +1109,16 @@ kbd {
   text-align: center;
 }
 
+/* Who made it, small in the corner of the opening screen. */
+.credit {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
 .brand {
   margin-bottom: 22px;
   font-size: 26px;
