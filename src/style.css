@@ -568,6 +568,7 @@ kbd {
 }
 
 .layout-max,
+.layout-sectionsmax,
 .layout-panomax,
 .layout-threemax,
 .layout-cutmax {
@@ -695,6 +696,28 @@ kbd {
 
 .layout-pano .pane:not(.pano-pane) {
   grid-row: 2;
+}
+
+/* Beside the axial view, the cross-sections take the place of the other two slice views: they
+   show the same bone, cut square to the jaw at the spot chosen on the panoramic. */
+.sections-pane {
+  display: none;
+  cursor: crosshair;
+}
+
+.layout-pano .sections-pane {
+  display: block;
+  grid-column: 2 / span 2;
+}
+
+.layout-pano .pane-coronal,
+.layout-pano .pane-sagittal,
+.layout-sectionsmax .pane:not(.sections-pane) {
+  display: none;
+}
+
+.layout-sectionsmax .sections-pane {
+  display: block;
 }
 
 .layout-panomax .pane:not(.pano-pane) {

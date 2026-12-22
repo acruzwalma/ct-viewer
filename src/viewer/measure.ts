@@ -7,7 +7,7 @@
 import type { Vec3, Volume } from '../volume';
 
 export type MeasureKind = 'ruler' | 'angle' | 'roi';
-export type PlaneColor = 'axial' | 'coronal' | 'sagittal' | 'cut';
+export type PlaneColor = 'axial' | 'coronal' | 'sagittal' | 'cut' | 'section';
 
 /** A plane through the scan: voxel position = o + a * eu + b * ev, with a and b in millimetres. */
 export interface Frame {
@@ -174,8 +174,8 @@ export class Measurements {
   private placing = false;
   /** Where the selected measurement's delete button was last drawn. */
   private deleteAt: { id: number; x: number; y: number } | null = null;
-  /** Which view drew that delete button. */
-  private shownIn: PlaneColor | null = null;
+  /** Which plane's view drew that delete button. */
+  private shownIn: string | null = null;
 
   /**
    * `finished` is called when a new measurement has all its points, whether it was dragged out
@@ -476,7 +476,7 @@ export class Measurements {
 
   /** Draws this view's measurements. The context is already translated and clipped to the view. */
   draw(ctx: CanvasRenderingContext2D, view: PaneView): void {
-    if (this.deleteAt && this.shownIn === view.frame.color) this.deleteAt = null;
+    if (this.deleteAt && this.shownIn === view.frame.key) this.deleteAt = null;
     for (const m of this.items) {
       if (!this.shown(view, m)) continue;
       const selected = m.id === this.selected;
@@ -566,7 +566,7 @@ export class Measurements {
       const bx = x + w - 12;
       const by = y + h / 2;
       this.deleteAt = { id: m.id, x: bx, y: by };
-      this.shownIn = view.frame.color;
+      this.shownIn = view.frame.key;
       ctx.strokeStyle = '#ff8787';
       ctx.lineWidth = 1.6;
       ctx.beginPath();

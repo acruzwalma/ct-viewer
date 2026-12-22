@@ -16,6 +16,11 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
   curved slab that follows the bone at every height from the chin to the condyles. Click a
   point on it to bring every view there.
+- Cross-sections along the jaw, beside the panoramic: five upright slices, 2 mm apart and 1 mm
+  thick, standing square to the arch at the spot clicked on the panoramic or the axial view,
+  cheek side on the left. The wheel steps them 1 mm along the jaw, and lines on the panoramic
+  and the axial view show where they are. They are flat planes, so distances and angles
+  measured on them are true. Nothing is computed for them until the Panoramic view is opened.
 - 3D view: the scan ray cast on the graphics card as shaded bone, skin, teeth and metal, or an
   X-ray-like projection. Drag to turn it, and click a point on it to bring the slice views there.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
@@ -71,6 +76,7 @@ npm run dev
 | `src/volume.ts` | The voxel block, patient-space geometry (mm, DICOM LPS), slice extraction |
 | `src/pano.ts` | Arch detection and panoramic reconstruction |
 | `src/viewer/panoPane.ts` | The panoramic view: zoom, pan, brightness, link to the slice views |
+| `src/viewer/sectionPane.ts` | The cross-sections along the jaw shown beside the panoramic |
 | `src/viewer/volume3d.ts` | The reduced GPU copy of the scan and the ray-casting shader |
 | `src/viewer/pane3d.ts` | The 3D view: camera, styles, picking a point on the model |
 | `src/viewer/renderer.ts` | WebGL2 drawing: 16-bit slice textures, shader interpolation and windowing |
@@ -90,6 +96,9 @@ npm run dev
   should be fine-tuned on the cut view.
 - The panoramic has been checked on three real scans from two machines. Implants that angle
   away from the arch (zygomatic, pterygoid) are only partly shown on it; use the slice views. Its curve cannot be adjusted by hand, and distances cannot be measured on it.
+- Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
+  leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
+  grey values are read from the plane's middle, not averaged over its 1 mm thickness.
 - Measurements are not saved; they are cleared when another scan is opened or the page closes.
 - Add `?half=1` to the address to force half resolution, `?half=0` to force full.
 
@@ -97,7 +106,6 @@ npm run dev
 
 - 3D: separating the mandible from the rest of the skull automatically
 - 3D: cutting planes, and measuring on the model
-- Cross-sections along the arch
 - Intraoral scan overlay
 - Comparing scans of the same patient at different times, aligned and overlaid to show change
 - Viewing the 3D scan in XR glasses

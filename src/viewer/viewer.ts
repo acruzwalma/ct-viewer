@@ -10,6 +10,7 @@ import { CutPane, cutLength, isPoints, type CutDef, type LineCut } from './cutPa
 import { Measurements, type Frame, type MeasureKind, type MeasureSummary, type PaneView, type Point } from './measure';
 import { Pane3D } from './pane3d';
 import { PanoPane } from './panoPane';
+import { SectionPane } from './sectionPane';
 import { SliceRenderer, type PaneDraw } from './renderer';
 import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 
@@ -28,7 +29,7 @@ export interface ViewerEvents {
 }
 
 export type ViewMode = 'slices' | 'pano' | 'three';
-export type Over = 'slice' | 'pano' | 'three' | 'cut' | null;
+export type Over = 'slice' | 'pano' | 'three' | 'cut' | 'sections' | null;
 export interface Context {
   over: Over;
   selected: boolean;
@@ -91,6 +92,7 @@ interface Pane {
 type DragMode = Tool | 'lineU' | 'lineV' | 'probe' | 'measure' | 'cutNew' | 'cutA' | 'cutB' | 'cutMove' | 'cutP0' | 'cutP1';
 
 const CUT_COLOR = '#ffa94d';
+const SECTION_COLOR = '#74c0fc';
 /** Magnifier shown while a measurement point is dragged: size in pixels and enlargement. */
 const LOUPE = 132;
 const LOUPE_ZOOM = 3;
@@ -158,6 +160,10 @@ export class Viewer {
   private panoOn = false;
   private panoMax = false;
   private panoProgress: (fraction: number | null) => void = () => {};
+  private sectionPane!: SectionPane;
+  private sectionsMax = false;
+  /** True while the cross-sections themselves are moving the crosshair, so they do not chase it. */
+  private sectionsLead = false;
   private volumeRenderer!: VolumeRenderer;
   private pane3d!: Pane3D;
   private vol3d: Volume3D | null = null;
@@ -170,7 +176,7 @@ export class Viewer {
   private cutDraft: LineCut | null = null;
   /** The first of two picked points (continuous voxel coordinates), waiting for the second. */
   private cutPick: Vec3 | null = null;
-  private loupe: { x: number; y: number } | null = null;
+  private loupe: { x: number; y: number; clear?: boolean } | null = null;
   private over: Over = null;
   private lastContext = '';
   /** In-flight or finished background builds, so a click during one waits for it instead of starting again. */
@@ -195,6 +201,7 @@ export class Viewer {
     this.renderer = new SliceRenderer(this.glCanvas);
     this.renderer.onRestore = () => {
       for (const p of this.panes) p.dirty = true;
+      this.sectionPane.restored();
       this.volumeRenderer.init();
       this.pane3d.restored();
       this.invalidate();
@@ -204,7 +211,7 @@ export class Viewer {
     this.tag.hidden = true;
 
     for (const kind of KINDS) {
-      const pe = el('div', 'pane', this.grid);
+      const pe = el('div', `pane pane-${kind}`, this.grid);
       pe.style.setProperty('--plane', COLORS[kind]);
       const head = el('div', 'pane-head', pe);
       const title = el('div', 'pane-title', head);
@@ -253,9 +260,11 @@ export class Viewer {
       },
       toggleMaximise: () => {
         this.panoMax = !this.panoMax;
+        this.sectionsMax = false;
         this.maximised = null;
         this.applyLayout();
       },
+      sections: () => this.sectionPane.marks(),
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
     });
     this.cutPane = new CutPane(this.grid, this.renderer, {
@@ -300,6 +309,41 @@ export class Viewer {
       },
       close: () => this.closeCut(),
     });
+    const tagAt = (x: number, y: number, text: string | null) => {
+      this.tag.hidden = text === null;
+      if (text === null) return;
+      this.tag.textContent = text;
+      this.tag.style.left = `${clamp(x + 16, 4, this.stage.clientWidth - 130)}px`;
+      this.tag.style.top = `${clamp(y + 18, 4, this.stage.clientHeight - 28)}px`;
+    };
+    const lead = (voxel: Vec3) => {
+      this.sectionsLead = true;
+      this.moveCross(voxel.map(Math.floor) as Vec3);
+      this.sectionsLead = false;
+    };
+    this.sectionPane = new SectionPane(this.grid, this.renderer, {
+      tool: () => this.tool,
+      marks: () => this.marks,
+      crosshair: () => this.cross,
+      pick: (voxel) => {
+        // With the Cut tool a click picks an end; otherwise it moves the other views here.
+        if (this.tool === 'cut') this.pickCutPoint(voxel);
+        else lead(voxel);
+      },
+      moveTo: lead,
+      invalidate: () => this.invalidate(),
+      tag: tagAt,
+      window: () => [this.center, this.width],
+      setWindow: (c, w) => this.setWindow(c, w),
+      showLines: () => this.showCross,
+      toggleMaximise: () => {
+        this.sectionsMax = !this.sectionsMax;
+        this.panoMax = false;
+        this.maximised = null;
+        this.applyLayout();
+      },
+    });
+    this.watch(this.sectionPane.el, 'sections');
     this.watch(this.panoPane.el, 'pano');
     this.watch(this.cutPane.el, 'cut');
     this.volumeRenderer = new VolumeRenderer(this.renderer.context);
@@ -348,8 +392,9 @@ export class Viewer {
     this.vol = vol;
     this.marks.clear();
     this.pano = null;
-    this.panoOn = this.panoMax = false;
+    this.panoOn = this.panoMax = this.sectionsMax = false;
     this.panoPane.setImage(null);
+    this.sectionPane.setVolume(vol);
     this.vol3d = null;
     this.threeOn = this.threeMax = false;
     this.cutOn = this.cutMax = false;
@@ -424,7 +469,7 @@ export class Viewer {
   setLayout(layout: Layout): void {
     this.layout = layout;
     this.maximised = null;
-    this.panoOn = this.panoMax = false;
+    this.panoOn = this.panoMax = this.sectionsMax = false;
     this.threeOn = this.threeMax = false;
     this.cutMax = false;
     this.applyLayout();
@@ -547,7 +592,7 @@ export class Viewer {
         const measuring = !!MEASURE_TOOLS[this.tool];
         if (this.tool === 'cut' && over === 'pano') this.note(el, 'Pick the two ends on a slice view or on the 3D model.');
         else if (measuring && over === 'pano') {
-          this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the slice views to this spot: measure there.');
+          this.note(el, 'Distances cannot be measured on the panoramic, because it is an unrolled image. Your click has moved the cross-sections below to this spot: measure on those.');
         } else if (measuring && over === 'three') {
           this.note(el, 'Measure on the slice views. Click a point on the model to bring the slice views to it.');
         }
@@ -586,6 +631,18 @@ export class Viewer {
         return [pl.flipU ? sizeU - U : U, pl.flipV ? sizeV - V : V];
       },
     };
+  }
+
+  /**
+   * The view now showing a given plane, whichever kind it is: what the measurement layer needs,
+   * where it is on the stage, and how to read its picture for the magnifier.
+   */
+  private surface(key: string): { view: PaneView; rect: Pane['rect']; bounds?: Pane['rect']; slot: number; texelAt(x: number, y: number): [number, number] } | null {
+    const p = this.panes.find((q) => q.rect.w > 2 && this.view(q).frame.key === key);
+    if (p) return { view: this.view(p), rect: p.rect, slot: this.panes.indexOf(p), texelAt: (x, y) => this.texelAt(p, x, y) };
+    const cut = this.cutPane.view();
+    if (cut?.frame.key === key) return { view: cut, rect: this.cutPane.rect, slot: this.cutPane.slot, texelAt: (x, y) => this.cutPane.texelAt(x, y) };
+    return this.sectionPane.surface(key);
   }
 
   /** Slice texel under a point of a view (CSS pixels), allowing for a coarse copy being shown. */
@@ -640,10 +697,23 @@ export class Viewer {
     const ca = m.points.reduce((s, p) => s + p[0], 0) / m.points.length;
     const cb = m.points.reduce((s, p) => s + p[1], 0) / m.points.length;
     const next = [0, 1, 2].map((a) => Math.floor(f.o[a] + ca * f.eu[a] + cb * f.ev[a])) as Vec3;
-    const home = f.home as { cut?: CutDef };
+    const home = f.home as { cut?: CutDef; section?: number };
     if (home.cut) this.setCut(home.cut, false, true);
     this.marks.selected = id;
-    this.moveCross(next);
+    if (home.section !== undefined && this.pano) {
+      // A measurement on a cross-section: back to the panoramic view with that one in the middle.
+      if (!this.panoOn || this.panoMax || this.maximised) {
+        this.threeOn = this.threeMax = this.cutOn = this.cutMax = false;
+        this.panoOn = true;
+        this.panoMax = false;
+        this.maximised = null;
+        this.applyLayout();
+      }
+      this.sectionsLead = true;
+      this.moveCross(next);
+      this.sectionsLead = false;
+      this.sectionPane.show(home.section, cb);
+    } else this.moveCross(next);
     this.events.onMeasurements(this.marks.summary());
     this.emitContext();
     this.invalidate();
@@ -662,8 +732,7 @@ export class Viewer {
   nudgeMeasurement(dx: number, dy: number, mm: number): boolean {
     const m = this.marks.selected === null ? undefined : this.marks.get(this.marks.selected);
     if (!m || !this.vol) return false;
-    const pane = this.panes.find((p) => p.rect.w > 2 && this.view(p).frame.key === m.frame.key);
-    const view = pane ? this.view(pane) : this.cutPane.view()?.frame.key === m.frame.key ? this.cutPane.view() : null;
+    const view = this.surface(m.frame.key)?.view;
     if (!view) return false;
     // Which way "right" and "down" on screen run in the plane's own coordinates.
     const o = view.toPlane(0, 0);
@@ -711,7 +780,7 @@ export class Viewer {
     const on = !!def && cutLength(def, this.vol!.spacing) >= (isPoints(def) ? 1 : 2);
     if (on !== this.cutOn || (on && (this.panoOn || this.threeOn))) {
       this.cutOn = on;
-      if (on) this.panoOn = this.panoMax = this.threeOn = this.threeMax = false;
+      if (on) this.panoOn = this.panoMax = this.sectionsMax = this.threeOn = this.threeMax = false;
       this.cutMax = false;
       this.maximised = null;
       this.applyLayout();
@@ -745,6 +814,8 @@ export class Viewer {
     const onCut = this.cutPane.loupePoint();
     const cutView = this.cutPane.view();
     if (onCut && cutView) return { key: cutView.frame.key, point: onCut };
+    const onSection = this.sectionPane.loupePoint();
+    if (onSection) return onSection;
     if (MEASURE_TOOLS[this.tool] && this.hover && !d) {
       const view = this.view(this.hover.pane);
       return { key: view.frame.key, point: view.toPlane(this.hover.x, this.hover.y) };
@@ -887,7 +958,7 @@ export class Viewer {
       await this.prepare3D(onProgress);
       if (this.vol !== vol || !this.vol3d) return;
     }
-    this.panoOn = this.panoMax = false;
+    this.panoOn = this.panoMax = this.sectionsMax = false;
     if (on) this.cutOn = this.cutMax = false;
     this.threeOn = on;
     this.threeMax = false;
@@ -935,7 +1006,7 @@ export class Viewer {
     if (mode === 'three') await this.show3D(true, onProgress);
     else if (mode === 'pano') await this.showPanoramic(true, onProgress);
     else {
-      this.panoOn = this.panoMax = this.threeOn = this.threeMax = false;
+      this.panoOn = this.panoMax = this.sectionsMax = this.threeOn = this.threeMax = false;
       this.maximised = null;
       this.applyLayout();
     }
@@ -959,7 +1030,7 @@ export class Viewer {
     this.threeOn = this.threeMax = false;
     if (on) this.cutOn = this.cutMax = false;
     this.panoOn = on;
-    this.panoMax = false;
+    this.panoMax = this.sectionsMax = false;
     this.maximised = null;
     this.applyLayout();
   }
@@ -985,6 +1056,7 @@ export class Viewer {
       if (this.vol !== vol) return;
       this.pano = image;
       this.panoPane.setImage(image);
+      this.sectionPane.setPanorama(image);
     } finally {
       this.panoProgress(null);
       this.panoProgress = () => {};
@@ -1015,12 +1087,26 @@ export class Viewer {
     stroke(lines.outer, 'rgba(201,160,255,0.45)', 1, [4, 4]);
     stroke(lines.centre, 'rgba(201,160,255,0.95)', 1.5, []);
     ctx.setLineDash([]);
+
+    // Where each cross-section stands, the middle one brighter.
+    for (const t of this.sectionPane.traces(this.cross[pl.w])) {
+      const a = view.toScreen(t.a[0], t.a[1]);
+      const b = view.toScreen(t.b[0], t.b[1]);
+      ctx.strokeStyle = SECTION_COLOR;
+      ctx.globalAlpha = t.middle ? 1 : 0.6;
+      ctx.lineWidth = t.middle ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ---- layout ---------------------------------------------------------------------------
 
   private enlarge(p: Pane): void {
-    this.panoMax = this.threeMax = this.cutMax = false;
+    this.panoMax = this.sectionsMax = this.threeMax = this.cutMax = false;
     if (this.maximised) this.maximised = null;
     else if (!this.panoOn && !this.threeOn && !this.cutOn && this.layout === 'focus' && p !== this.focus) this.focus = p;
     else this.maximised = p;
@@ -1033,7 +1119,7 @@ export class Viewer {
       : this.threeOn
         ? (this.threeMax ? 'threemax' : 'three')
         : this.panoOn
-          ? (this.panoMax ? 'panomax' : 'pano')
+          ? (this.panoMax ? 'panomax' : this.sectionsMax ? 'sectionsmax' : 'pano')
           : this.cutOn
             ? (this.cutMax ? 'cutmax' : 'cut')
             : this.layout;
@@ -1072,6 +1158,8 @@ export class Viewer {
     this.pane3d.rect = { x: t.left - base.left, y: t.top - base.top, w: t.width, h: t.height };
     const c = this.cutPane.el.getBoundingClientRect();
     this.cutPane.rect = { x: c.left - base.left, y: c.top - base.top, w: c.width, h: c.height };
+    const s = this.sectionPane.el.getBoundingClientRect();
+    this.sectionPane.rect = { x: s.left - base.left, y: s.top - base.top, w: s.width, h: s.height };
   }
 
   // ---- geometry -------------------------------------------------------------------------
@@ -1174,6 +1262,7 @@ export class Viewer {
         for (const p of this.panes) if (p.plane!.w === a) p.dirty = true;
       }
     }
+    if (!this.sectionsLead) this.sectionPane.crossMoved();
     this.invalidate();
   }
 
@@ -1628,44 +1717,39 @@ export class Viewer {
 
     const cutDraw = this.cutPane.prepare(dpr);
     if (cutDraw) draws.push(cutDraw);
+    draws.push(...this.sectionPane.prepare(dpr));
 
     // Magnifier: while a measurement point is dragged, the area around it is drawn again enlarged
     // from the scan itself, so the extra detail is real.
     this.loupe = null;
     const held = this.loupeTarget();
-    if (held) {
-      const slicePane = this.panes.find((p) => p.rect.w > 2 && this.view(p).frame.key === held.key);
-      const cutView = this.cutPane.view();
-      const onCut = !slicePane && cutView?.frame.key === held.key;
-      const view = slicePane ? this.view(slicePane) : onCut ? cutView : null;
-      const rect = slicePane ? slicePane.rect : this.cutPane.rect;
-      if (view) {
-        const [px, py] = view.toScreen(held.point[0], held.point[1]);
-        // Above and to the right of the point, or wherever it fits inside the view.
-        let lx = px + 30;
-        let ly = py - 30 - LOUPE;
-        if (lx + LOUPE > rect.w - 4) lx = px - 30 - LOUPE;
-        if (ly < 4) ly = py + 30;
-        lx = clamp(lx, 4, Math.max(4, rect.w - LOUPE - 4));
-        ly = clamp(ly, 4, Math.max(4, rect.h - LOUPE - 4));
-        const texel = (dx: number, dy: number): [number, number] => {
-          const x = px + (dx / dpr - LOUPE / 2) / LOUPE_ZOOM;
-          const y = py + (dy / dpr - LOUPE / 2) / LOUPE_ZOOM;
-          return slicePane ? this.texelAt(slicePane, x, y) : this.cutPane.texelAt(x, y);
-        };
-        const o = texel(0, 0);
-        const ax = texel(1, 0);
-        const ay = texel(0, 1);
-        const size = Math.round(LOUPE * dpr);
-        draws.push({
-          slot: slicePane ? this.panes.indexOf(slicePane) : this.cutPane.slot,
-          x: Math.round((rect.x + lx) * dpr), y: Math.round((rect.y + ly) * dpr), w: size, h: size,
-          rowX: [ax[0] - o[0], ay[0] - o[0], o[0]],
-          rowY: [ax[1] - o[1], ay[1] - o[1], o[1]],
-          texPerPx: Math.hypot(ax[0] - o[0], ax[1] - o[1]),
-        });
-        this.loupe = { x: rect.x + lx, y: rect.y + ly };
-      }
+    const on = held ? this.surface(held.key) : null;
+    if (held && on) {
+      const { rect } = on;
+      // A cross-section is narrow, so its magnifier may sit over its neighbours.
+      const room = on.bounds ?? rect;
+      const [px, py] = on.view.toScreen(held.point[0], held.point[1]);
+      // Above and to the right of the point, or wherever it fits inside the view.
+      let lx = rect.x + px + 30;
+      let ly = rect.y + py - 30 - LOUPE;
+      if (lx + LOUPE > room.x + room.w - 4) lx = rect.x + px - 30 - LOUPE;
+      if (ly < room.y + 4) ly = rect.y + py + 30;
+      lx = clamp(lx, room.x + 4, Math.max(room.x + 4, room.x + room.w - LOUPE - 4));
+      ly = clamp(ly, room.y + 4, Math.max(room.y + 4, room.y + room.h - LOUPE - 4));
+      const texel = (dx: number, dy: number): [number, number] =>
+        on.texelAt(px + (dx / dpr - LOUPE / 2) / LOUPE_ZOOM, py + (dy / dpr - LOUPE / 2) / LOUPE_ZOOM);
+      const o = texel(0, 0);
+      const ax = texel(1, 0);
+      const ay = texel(0, 1);
+      const size = Math.round(LOUPE * dpr);
+      draws.push({
+        slot: on.slot,
+        x: Math.round(lx * dpr), y: Math.round(ly * dpr), w: size, h: size,
+        rowX: [ax[0] - o[0], ay[0] - o[0], o[0]],
+        rowY: [ax[1] - o[1], ay[1] - o[1], o[1]],
+        texPerPx: Math.hypot(ax[0] - o[0], ax[1] - o[1]),
+      });
+      this.loupe = { x: lx, y: ly, clear: !!on.bounds };
     }
 
     const panoDraw = this.panoPane.prepare(dpr);
@@ -1687,10 +1771,13 @@ export class Viewer {
     }
     if (threeRect) this.pane3d.blit(threeRect, H);
     this.cutPane.overlay(ctx, dpr);
+    this.sectionPane.overlay(ctx, dpr);
     if (this.loupe) {
       // Frame the magnifier and mark the exact point at its centre.
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, this.loupe.x * dpr, this.loupe.y * dpr);
+      // Over the cross-sections it covers neighbouring pictures; their labels must not show through.
+      if (this.loupe.clear) ctx.clearRect(0, 0, LOUPE, LOUPE);
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(0, 0, LOUPE, LOUPE);

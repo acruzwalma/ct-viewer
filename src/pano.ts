@@ -33,6 +33,14 @@ export interface Panorama {
    * in the axial view's continuous voxel coordinates, for drawing on that view.
    */
   outline(axialSlice: number): { centre: Float32Array; inner: Float32Array; outer: Float32Array };
+  /**
+   * The upright plane standing across the jaw at an image column (fractions allowed). `at` is a
+   * point of it in the axial view's continuous voxel coordinates, `out` the direction towards
+   * the cheek or lip as a unit vector in millimetres along those same two axes, and `offset`
+   * how far along `out` the middle of the jaw sits at the height of an axial slice. The plane
+   * is the same at every height, so it is a flat surface that can be measured on.
+   */
+  section(col: number): { at: [number, number]; out: [number, number]; offset(axialSlice: number): number };
 }
 
 /** How far the curve is carried straight on past the last bone found at each end (mm). */
@@ -839,6 +847,14 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   };
   /** Canonical index along an axis to the volume's own index. */
   const toVolume = (axis: 0 | 1 | 2, c: number) => (g.neg[axis] ? g.n[axis] - 1 - c : c);
+  // Canonical millimetres to the axial view's continuous voxel coordinates.
+  const toU = (mm: number) => (g.neg[0] ? nX - mm / spX : mm / spX);
+  const toV = (mm: number) => (g.neg[1] ? nY - mm / spY : mm / spY);
+  // Which way the curve's normal points: at the front of the arch, "outward" is away from the
+  // line joining its two ends.
+  const mid = (n - 1) >> 1;
+  const outward =
+    a.normalX[mid] * (a.baseX[mid] - (a.baseX[0] + a.baseX[n - 1]) / 2) + a.normalY[mid] * (a.baseY[mid] - (a.baseY[0] + a.baseY[n - 1]) / 2) >= 0 ? 1 : -1;
 
   return {
     data: out,
@@ -884,9 +900,8 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       const middle = new Float32Array(count * 2);
       const inner = new Float32Array(count * 2);
       const outer = new Float32Array(count * 2);
-      // Canonical millimetres to the axial view's continuous voxel coordinates.
-      const u = (mm: number) => (g.neg[0] ? nX - mm / spX : mm / spX);
-      const v = (mm: number) => (g.neg[1] ? nY - mm / spY : mm / spY);
+      const u = toU;
+      const v = toV;
       for (let k = 0; k < count; k++) {
         const i = Math.min(n - 1, k * stride);
         const [px, py] = centre(i, zMm);
@@ -898,6 +913,20 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
         outer[2 * k + 1] = v(py + half[i] * a.normalY[i]);
       }
       return { centre: middle, inner, outer };
+    },
+    section(col) {
+      const c = Math.min(n - 1, Math.max(0, col));
+      const i = Math.min(n - 2, Math.floor(c));
+      const t = c - i;
+      const mix = (f: Float64Array) => f[i] * (1 - t) + f[i + 1] * t;
+      const nx = mix(a.normalX);
+      const ny = mix(a.normalY);
+      const length = Math.hypot(nx, ny) || 1;
+      return {
+        at: [toU(mix(a.baseX)), toV(mix(a.baseY))],
+        out: [((g.neg[0] ? -1 : 1) * outward * nx) / length, ((g.neg[1] ? -1 : 1) * outward * ny) / length],
+        offset: (axialSlice) => outward * offsetAt(a, c, (toVolume(2, axialSlice) + 0.5) * spZ),
+      };
     },
   };
 }

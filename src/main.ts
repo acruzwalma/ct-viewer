@@ -159,8 +159,8 @@ function showTip(): void {
   if (context.pendingAngle) text = 'Click to place the next point  ·  Esc cancels';
   else if (context.over === 'pano') {
     text = measuring || currentTool === 'cut'
-      ? 'This tool does not work on the panoramic  ·  click a spot to bring the slice views there'
-      : 'Click a spot to bring the slice views there  ·  wheel zooms  ·  right-drag changes its brightness';
+      ? 'This tool does not work on the panoramic  ·  click a spot, then use it on the cross-sections below'
+      : 'Click a spot to bring the cross-sections there  ·  wheel zooms  ·  right-drag changes its brightness';
   } else if (context.picking) text = 'Now click the other end, on any view or the 3D model  ·  Esc cancels';
   else if (context.over === 'three') {
     text = measuring
@@ -169,7 +169,9 @@ function showTip(): void {
         ? 'Click one end on the model, then the other  ·  drag still turns it'
         : 'Drag to turn  ·  wheel zooms  ·  click a point to bring the slice views there  ·  right-drag shows more or less';
   } else if (context.selected) text = 'Drag a point to adjust  ·  arrow keys nudge it 0.1 mm  ·  Delete removes  ·  Esc lets go';
-  else if (context.over === 'cut' && currentTool === 'crosshair') {
+  else if (context.over === 'sections' && currentTool === 'crosshair') {
+    text = 'Wheel steps along the jaw  ·  Ctrl-wheel zooms  ·  click to bring the other views here  ·  Distance measures true size';
+  } else if (context.over === 'cut' && currentTool === 'crosshair') {
     text = context.cutThroughPoints
       ? 'Wheel turns the cut about the line  ·  Ctrl-wheel zooms  ·  drag the orange squares to set the ends'
       : 'Wheel slides the cut sideways  ·  Ctrl-wheel zooms  ·  click to bring the slice views here';
@@ -374,7 +376,7 @@ function updateInfo(): void {
 
 // ---- measurements list ------------------------------------------------------------------
 
-const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419', cut: '#ffa94d' } as const;
+const PLANE_COLORS = { axial: '#ff6b6b', coronal: '#51cf66', sagittal: '#fcc419', cut: '#ffa94d', section: '#74c0fc' } as const;
 const KIND_NAMES = { ruler: 'Distance', angle: 'Angle', roi: 'Region' } as const;
 let measurements: MeasureSummary[] = [];
 

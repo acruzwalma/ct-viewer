@@ -16,10 +16,13 @@ export interface PanoHost {
   tag(x: number, y: number, text: string | null): void;
   toggleMaximise(): void;
   rebuild(slab: SlabPreset): void;
+  /** Where the cross-sections stand: their image columns, which is the middle one, and how far (mm) they reach above and below the crosshair. */
+  sections(): { cols: number[]; middle: number; up: number; down: number } | null;
 }
 
 const SLOT = 3;
 const COLOR = '#c9a0ff';
+const SECTION_COLOR = '#74c0fc';
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 30;
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
@@ -306,6 +309,22 @@ export class PanoPane {
     ctx.beginPath();
     ctx.rect(0, 0, this.rect.w, this.rect.h);
     ctx.clip();
+    const sections = this.host.sections();
+    if (sections) {
+      // A line down the image where each cross-section stands, the middle one brighter.
+      const top = y - sections.up * this.scale();
+      const bottom = y + sections.down * this.scale();
+      sections.cols.forEach((col, i) => {
+        const sx = Math.round(this.toScreen(col * im.mmPerCol, 0)[0]) + 0.5;
+        ctx.strokeStyle = SECTION_COLOR;
+        ctx.globalAlpha = i === sections.middle ? 1 : 0.55;
+        ctx.lineWidth = i === sections.middle ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(sx, top);
+        ctx.lineTo(sx, bottom);
+        ctx.stroke();
+      });
+    }
     // Fainter when the crosshair is well off the slab, where the mark is only approximate.
     ctx.globalAlpha = at.offMm > 15 ? 0.35 : 0.9;
     const px = Math.round(x) + 0.5;
