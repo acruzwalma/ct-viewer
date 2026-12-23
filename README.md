@@ -214,16 +214,36 @@ npm run dev
 - Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
+- Bone height (a switch in the implants window, off to begin with) gives for each implant the
+  bone from the crest of the ridge to the top of the nerve canal (lower jaw) or to the floor of
+  the sinus (upper jaw), along the implant's own middle line: “crest to nerve canal 15.7 mm”.
+  The line, a mark across it at each end and the length are drawn on the slices, cross-sections
+  and the view along the implant. Edit on an implant's line brings up the view along that
+  implant, which holds the whole line, with a knobbed mark at each end to slide along it; Reset
+  goes back to what the viewer measures, Done closes it (both are also on a bar over the views).
+  The user's marks stand until the implant is moved or turned. How it is measured: the crest is
+  where the line goes from soft tissue or air into bone within 6 mm of the implant's top (the
+  nearest such place to the top); with none there and the top in soft tissue, the first bone
+  further along; with none and the top in bone or a tooth, the top itself, and the line then
+  reads “implant top to …”. Bone is what is brighter than this scan's bone level for 0.8 mm in
+  a row, so bone that has not mineralised (a healing socket) does not count, and a very thin
+  plate may not. The canal's top is taken where the line comes nearest a canal's middle, less
+  the canal's half width (1.5 mm), and only for a canal that has been confirmed and that the
+  line passes within 8 mm of; the sinus floor is where the line reaches the sinus the viewer
+  found, set back to the last bone before it. With neither on the line (the front of either
+  jaw, or canals not yet confirmed) there is no number. Checked by eye on 19 test implants at
+  toothless sites of eight public scans, in two views each, not against measurements by a
+  clinician.
 - Print, on the panoramic, opens a small menu of what the page is to show, and a Print button:
   “Implants and labels” (on when implants are placed), “Nerve canals” (off; offered once the
   Nerve tool has been opened, and drawn as they stand, green where confirmed and amber where
-  not, even while they are switched off in the viewer) and “Sinus outline” (off; offered when a
-  sinus was found). The choices are kept until the page is closed. The page is one landscape
+  not, even while they are switched off in the viewer), “Sinus outline” (off; offered when a
+  sinus was found) and “Bone height” (off; adds each implant's bone height to the box). The choices are kept until the page is closed. The page is one landscape
   sheet: the panoramic across it (drawn again about 3000 pixels wide, at the brightness the view
   is set to, whatever part the view is zoomed to, less any empty black at its left and right,
   which makes it up to a fifth larger on the public scans), with R, L and a 20 mm bar; and, with
   implants on it, a box under it that lists each implant by its short label with its size and
-  abutment. The patient's name is left off while “hide patient” is on. The browser's own Print
+  the angle of its abutment. The patient's name is left off while “hide patient” is on. The browser's own Print
   (Ctrl+P) gives the same page while the panoramic view is showing. Measurements and the
   cross-section marks are not printed. The page is not life-size: the bar gives its scale.
 - Measurements and implants are not saved; they are cleared when another scan is opened or the page closes. The viewer
@@ -311,9 +331,7 @@ The owner's list of future features, in the order they were asked for:
    dimension of occlusion (VDO)
 10. Automatic detection of the nerve canals and the sinuses: both built (see above); the nerve canals as a
     proposal the user confirms or corrects
-11. Bone height at each implant site: from the alveolar crest to the top of the nerve canal, or
-    to the floor of the sinus, at the centre of the implant; a switch shows it in the implants
-    window and on the print-out
+11. Bone height at each implant site: built (see above)
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.

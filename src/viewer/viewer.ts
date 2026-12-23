@@ -9,6 +9,7 @@ import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
 import { Sinus } from './sinus';
 import { unitToValue } from './volume3d';
+import { alongLine, boneMarkAt, boneText, drawBone, measureBone, standOf, type BoneHeight } from './bone';
 import { Nerve, type NerveGap, type NerveStatus } from './nerve';
 import { hurry } from '../pace';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
@@ -29,6 +30,8 @@ export interface PrintChoice {
   implants: boolean;
   nerves: boolean;
   sinus: boolean;
+  /** The bone height of each implant, in the box. */
+  bone: boolean;
 }
 
 /** An implant as the printed panoramic lists it. */
@@ -39,6 +42,8 @@ export interface PrintedImplant {
   name: string;
   size: string;
   abutment: string | null;
+  /** Its bone height, when asked for and there is one. */
+  bone: string | null;
 }
 
 export interface ViewerEvents {
@@ -285,20 +290,35 @@ export class Viewer {
   /** Measurements and implants together, as the views see them: one layer drawn over the picture. */
   /** The maxillary sinuses, found in the background once the jaws have been separated. */
   readonly sinus = new Sinus(() => {
+    this.boneStamp++;
     this.events.onSinus(this.sinus.found);
     this.events.onMeasurements(this.listed());
     this.invalidate();
   });
   /** The nerve canals of the lower jaw: proposed in the background, shown with the Nerve tool, the user's to correct and confirm. */
   readonly nerve = new Nerve(() => {
+    this.boneStamp++;
     this.events.onNerve(this.nerve.status);
     this.events.onMeasurements(this.listed());
     this.invalidate();
   });
+  /** Bone height: whether it is shown, which implant's is being changed and which of its two marks is in hand or under the pointer, and what was last worked out for each implant. */
+  private boneOn = false;
+  private boneEdit: number | null = null;
+  private boneHeld: 'crest' | 'limit' | null = null;
+  private boneHot: 'crest' | 'limit' | null = null;
+  private boneStamp = 0;
+  private boneKept = new Map<number, { key: string; height: BoneHeight | null }>();
   private layer: Marks = {
     // While an implant waits for its tip, the next click anywhere is that tip, whatever lies under it.
-    hit: (view, x, y, reach) => (this.tool === 'nerve' ? true : null) ?? (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
+    hit: (view, x, y, reach) => this.boneMark(view, x, y, reach) ?? (this.tool === 'nerve' ? true : null) ?? (this.implants.placing() ? true : null) ?? this.implants.hit(view, x, y, reach) ?? this.marks.hit(view, x, y, reach),
     pointerDown: (view, x, y, tool, reach) => {
+      // While an implant's bone height is being changed, its two marks come first.
+      const mark = this.boneMark(view, x, y, reach);
+      if (mark) {
+        this.boneHeld = mark;
+        return 'drag';
+      }
       // With the Nerve tool a press takes a handle or the canal's ring in hand; anywhere else it is an ordinary click.
       if (this.tool === 'nerve') return this.nerve.pointerDown(view, x, y, reach);
       // A measurement waiting for its next point takes the click; otherwise implants come first.
@@ -320,13 +340,14 @@ export class Viewer {
       }
       return taken;
     },
-    pointerMove: (view, x, y) => (this.nerve.active() ? this.nerve.pointerMove(view, x, y) : this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
-    pointerUp: (view) => (this.nerve.active() ? this.nerve.pointerUp() : this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
-    hover: (view, x, y, reach) => (this.tool === 'nerve' ? this.nerve.hover(view, x, y, reach) : null) ?? (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
+    pointerMove: (view, x, y) => (this.boneHeld ? this.boneDrag(view, x, y) : this.nerve.active() ? this.nerve.pointerMove(view, x, y) : this.implants.active() ? this.implants.pointerMove(view, x, y) : this.marks.pointerMove(view, x, y)),
+    pointerUp: (view) => (this.boneHeld ? void (this.boneHeld = null) : this.nerve.active() ? this.nerve.pointerUp() : this.implants.active() ? this.implants.pointerUp() : this.marks.pointerUp(view)),
+    hover: (view, x, y, reach) => this.boneHover(view, x, y, reach) ?? (this.tool === 'nerve' ? this.nerve.hover(view, x, y, reach) : null) ?? (this.marks.awaiting() && !this.implants.placing() ? null : this.implants.hover(view, x, y, reach)) ?? this.marks.hover(view, x, y, reach),
     draw: (ctx, view) => {
       this.sinus.draw(ctx, view);
       this.nerve.draw(ctx, view, this.nerveGapShown());
       this.implants.draw(ctx, view);
+      this.drawBone(ctx, view);
       this.marks.draw(ctx, view);
     },
   };
@@ -957,8 +978,8 @@ export class Viewer {
       const nerve = Nerve.text(this.nerveGap(im));
       return {
         id: IMPLANT_IDS + im.id, kind: 'implant', label: Implants.nameOf(im), color: 'implant', selected: im.id === this.implants.selected,
-        text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : '') + (sinus ? `  ·  ${sinus.text}` : '') + (nerve ? `  ·  ${nerve.text}` : ''),
-        implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im), sinus, nerve },
+        text: Implants.sizeText(im) + (im.abutment ? `  ·  ${this.implants.abutmentText(im)}` : '') + (sinus ? `  ·  ${sinus.text}` : '') + (nerve ? `  ·  ${nerve.text}` : '') + (this.boneOn && this.boneOf(im) ? `  ·  ${boneText(this.boneOf(im)!)}` : ''),
+        implant: { id: im.id, name: im.name ?? '', size: Implants.sizeText(im), abutment: this.implants.abutmentLines(im), sinus, nerve, bone: this.boneListed(im) },
       };
     });
     return [...this.marks.summary(), ...implants];
@@ -973,19 +994,129 @@ export class Viewer {
   printable(show: PrintChoice, wide = 3000): { picture: HTMLCanvasElement; implants: PrintedImplant[] } | null {
     const can = this.printChoices();
     const on = { implants: show.implants && can.implants > 0, nerves: show.nerves && can.nerves, sinus: show.sinus && can.sinus };
+    const bone = on.implants && show.bone && can.bone;
     const picture = this.pano ? this.panoPane.picture(wide, this.invert, on) : null;
     if (!picture) return null;
     const implants = !on.implants ? [] : this.implants.items.map((im) => ({
       tag: Implants.shortName(im), name: im.name?.trim() ?? '', size: Implants.sizeText(im),
-      abutment: im.abutment ? this.implants.abutmentText(im) : null,
+      abutment: this.implants.abutmentLines(im)?.[0] ?? null,
+      bone: bone && this.boneOf(im) ? boneText(this.boneOf(im)!) : null,
     }));
     return { picture, implants };
   }
 
-  /** What there is that a print-out could show: how many implants, nerve canals (once the Nerve tool has been opened on them), a sinus. */
-  printChoices(): { implants: number; nerves: boolean; sinus: boolean } {
+  /** What there is that a print-out could show: how many implants, nerve canals (once the Nerve tool has been opened on them), a sinus, a bone height for some implant. */
+  printChoices(): { implants: number; nerves: boolean; sinus: boolean; bone: boolean } {
     const nerve = this.nerve.status;
-    return { implants: this.implants.items.length, nerves: nerve.opened && nerve.canals > 0, sinus: !!this.sinus.found?.some(Boolean) };
+    return { implants: this.implants.items.length, nerves: nerve.opened && nerve.canals > 0, sinus: !!this.sinus.found?.some(Boolean), bone: this.implants.items.some((im) => this.boneOf(im)) };
+  }
+
+  // ---- bone height -----------------------------------------------------------------------
+
+  /** The bone there is for an implant (see bone.ts), worked out once for each stand of it; null when its line meets no confirmed canal and no sinus, or the scan's bone level is not known yet. */
+  private boneOf(im: Implant): BoneHeight | null {
+    if (!this.vol || !this.vol3d) return null;
+    const key = `${standOf(im)}|${im.bone ? `${im.bone.crest},${im.bone.limit},${im.bone.at}` : ''}|${this.boneStamp}`;
+    const kept = this.boneKept.get(im.id);
+    if (kept && kept.key === key) return kept.height;
+    const sp = this.vol.spacing;
+    const height = measureBone(this.vol, unitToValue(this.vol3d.levels.bone), im, this.nerve.confirmedLines(), (p) => this.sinus.inside([p[0] / sp[0], p[1] / sp[1], p[2] / sp[2]]));
+    this.boneKept.set(im.id, { key, height });
+    return height;
+  }
+
+  /** What the list says of an implant's bone height; nothing while bone heights are switched off. */
+  private boneListed(im: Implant): { text: string; edited: boolean; editing: boolean; found: boolean } | undefined {
+    if (!this.boneOn && this.boneEdit !== im.id) return undefined;
+    const h = this.boneOf(im);
+    return { text: h ? boneText(h) : 'none: no confirmed nerve canal or sinus on its line', edited: !!h?.edited, editing: this.boneEdit === im.id, found: !!h };
+  }
+
+  private drawBone(ctx: CanvasRenderingContext2D, view: PaneView): void {
+    if (!this.vol || (!this.boneOn && this.boneEdit === null)) return;
+    for (const im of this.implants.items) {
+      const editing = this.boneEdit === im.id;
+      if (!this.boneOn && !editing) continue;
+      const h = this.boneOf(im);
+      if (h) drawBone(ctx, this.vol, view, im, h, im.diameter / 2, editing, editing ? this.boneHeld ?? this.boneHot : null);
+    }
+  }
+
+  /** Which mark of the bone height being changed lies under a place in a view. */
+  private boneMark(view: PaneView, x: number, y: number, reach: number): 'crest' | 'limit' | null {
+    const im = this.boneEdit !== null ? this.implants.get(this.boneEdit) : undefined;
+    const h = im && this.vol ? this.boneOf(im) : null;
+    return im && h ? boneMarkAt(this.vol!, view, im, h, im.diameter / 2, x, y, reach) : null;
+  }
+
+  private boneHover(view: PaneView, x: number, y: number, reach: number): string | null {
+    if (this.boneEdit === null) return null;
+    const mark = this.boneMark(view, x, y, reach);
+    if (mark !== this.boneHot) {
+      this.boneHot = mark;
+      this.invalidate();
+    }
+    return mark ? 'grab' : null;
+  }
+
+  /** The mark in hand follows the pointer, along the implant's line; the crest stays above the other end. */
+  private boneDrag(view: PaneView, x: number, y: number): void {
+    const im = this.boneEdit !== null ? this.implants.get(this.boneEdit) : undefined;
+    const h = im ? this.boneOf(im) : null;
+    if (!im || !h || !this.vol || !this.boneHeld) return;
+    const t = alongLine(this.vol, view, im, x, y);
+    const at = standOf(im);
+    const mine = im.bone && im.bone.at === at ? im.bone : { at };
+    im.bone = this.boneHeld === 'crest' ? { ...mine, crest: Math.min(t, h.limit - 0.5) } : { ...mine, limit: Math.max(t, h.crest + 0.5) };
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  }
+
+  /** Shows or hides every implant's bone height, in the list and on the views. */
+  setBoneShown(on: boolean): void {
+    this.boneOn = on;
+    if (!this.vol) return;
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  }
+
+  /**
+   * Opens an implant's bone height to be changed: the view along the implant comes up, which
+   * holds the whole line, and the two marks on it (the crest; the canal's top or the sinus floor)
+   * can be slid along it. With null, done.
+   */
+  editBone(id: number | null): void {
+    if (id === null) {
+      if (this.boneEdit !== null && this.alongImplant === this.boneEdit) this.closeCut();
+      this.endBoneEdit();
+      return;
+    }
+    const im = this.implants.get(id);
+    if (!im || !this.vol) return;
+    if (this.viewMode() !== 'slices') void this.setView('slices', () => {});
+    this.implants.selected = id;
+    this.viewAlongImplant(id);
+    this.boneEdit = id;
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  }
+
+  /** Puts an implant's bone height back to what the viewer measures. */
+  resetBone(id: number): void {
+    const im = this.implants.get(id);
+    if (!im) return;
+    delete im.bone;
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
+  }
+
+  private endBoneEdit(): void {
+    if (this.boneEdit === null) return;
+    this.boneEdit = null;
+    this.boneHeld = this.boneHot = null;
+    if (!this.vol) return;
+    this.events.onMeasurements(this.listed());
+    this.invalidate();
   }
 
   /** What the list says of an implant and the nearest sinus, or null when none is near. */
@@ -1436,6 +1567,7 @@ export class Viewer {
   viewAlongImplant(id: number): void {
     const im = this.implants.get(id);
     if (!im || !this.vol) return;
+    if (this.boneEdit !== id) this.endBoneEdit();
     this.closeSizeMenu();
     this.alongImplant = id;
     this.cutPane.bare = true;
@@ -1496,6 +1628,7 @@ export class Viewer {
 
   /** The cut view goes back to being an ordinary cut. */
   private untie(): void {
+    this.endBoneEdit();
     this.alongImplant = null;
     this.cutPane.bare = false;
   }

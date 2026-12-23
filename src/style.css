@@ -370,6 +370,42 @@ kbd {
   padding-left: 6px;
 }
 
+/* An implant's bone height, on a line of its own under the row. */
+.mark-bone {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 5px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mark-bone > span {
+  flex: 1;
+}
+
+.mark-bone button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #8cdcff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mark-bone button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.mark-bone button.is-on,
+.mark-bone button.is-on:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
 .mark-name {
   width: 88px;
   height: 24px;

@@ -1057,6 +1057,22 @@ export class Nerve {
 
   // ---- implants --------------------------------------------------------------------------
 
+  /** The confirmed canals' middle lines, each a flat list of places in mm of the scan: for measuring bone height to. Shown or hidden alike. */
+  confirmedLines(): Float32Array[] {
+    if (!this.volume) return [];
+    const sp = this.volume.spacing;
+    const out: Float32Array[] = [];
+    for (const side of this.sides) {
+      const pts = side.points;
+      const kind = side.kind;
+      if (!pts || !kind || side.state === 'none' || !side.confirmed) continue;
+      const line: number[] = [];
+      for (let s = 0; s < side.ns; s++) if (kind[s] !== 255) line.push(pts[3 * s] * sp[0], pts[3 * s + 1] * sp[1], pts[3 * s + 2] * sp[2]);
+      if (line.length >= 6) out.push(new Float32Array(line));
+    }
+    return out;
+  }
+
   /**
    * How an implant stands to the nearest confirmed canal, or null when none is near or none is confirmed. `radius`
    * gives the implant's outer radius (mm) at a distance (mm) from its top. Places are in mm of the scan.

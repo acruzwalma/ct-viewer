@@ -4,6 +4,7 @@
 
 import type { Vec3 } from '../volume';
 import type { PaneView } from './measure';
+import type { BoneEdit } from './bone';
 
 /** Positions and directions are in millimetres along the scan's own axes (voxel index times spacing). */
 export interface Implant {
@@ -17,6 +18,8 @@ export interface Implant {
   diameter: number;
   length: number;
   abutment?: Abutment;
+  /** The user's own ends for its bone height. */
+  bone?: BoneEdit;
 }
 
 /**

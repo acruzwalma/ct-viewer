@@ -64,7 +64,7 @@ export interface MeasureSummary {
   text: string;
   selected: boolean;
   /** For an implant: its number, the user's label for it (may be empty), its size, and what its abutment says. */
-  implant?: { id: number; name: string; size: string; abutment: [string, string] | null; sinus?: { text: string; near: boolean } | null; nerve?: { text: string; near: boolean } | null };
+  implant?: { id: number; name: string; size: string; abutment: [string, string] | null; sinus?: { text: string; near: boolean } | null; bone?: { text: string; edited: boolean; editing: boolean; found: boolean }; nerve?: { text: string; near: boolean } | null };
 }
 
 type Part = number | 'body';

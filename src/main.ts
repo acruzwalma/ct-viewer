@@ -519,6 +519,15 @@ function listMeasurements(list: MeasureSummary[]): void {
   // Lengths cannot be truer than the scan's own grain, so say what that is.
   $('marks-voxel').textContent = volume ? `voxel ${+Math.max(...volume.spacing).toFixed(2)} mm` : '';
   $('marks-list').replaceChildren(...list.map((m) => (m.implant ? implantRow(m) : measureRow(m))));
+  // While an implant's bone height is being changed, a bar over the views says how, with Reset and Done:
+  // the list itself may be closed.
+  const editing = list.find((m) => m.implant?.bone?.editing);
+  $('bone-bar').hidden = !editing;
+  if (editing) {
+    boneEditing = editing.implant!.id;
+    $('bone-text').textContent = `Bone height, ${editing.label}: ${editing.implant!.bone!.text}. Slide either mark along the line; the wheel turns the view about the implant.`;
+    $('bone-reset').hidden = !editing.implant!.bone!.edited;
+  }
 }
 
 function measureRow(m: MeasureSummary): HTMLElement {
@@ -603,6 +612,27 @@ function implantRow(m: MeasureSummary): HTMLElement {
   row.append(name, go);
   if (!im.abutment) row.append(rowButton('+ Abutment', 'mark-add', 'Add the abutment that fits best', () => viewer?.addAbutment(im.id)));
   row.append(menu, rowButton('✕', 'mark-del', 'Delete this implant', () => viewer?.removeMeasurement(m.id)));
+  if (im.bone) {
+    // Its bone height, with a way to correct the line it was measured on.
+    const bone = document.createElement('div');
+    bone.className = 'mark-bone';
+    const text = document.createElement('span');
+    text.textContent = im.bone.text;
+    bone.append(text);
+    if (im.bone.found) {
+      if (im.bone.edited) bone.append(rowButton('Reset', 'mark-add', 'Back to what the viewer measures', () => viewer?.resetBone(im.id)));
+      bone.append(
+        im.bone.editing
+          ? rowButton('Done', 'mark-add is-on', 'Finish changing this line', () => viewer?.editBone(null))
+          : rowButton('Edit', 'mark-add', 'Show the line this was measured on, along the implant, and slide its two ends: the crest, and the top of the canal or the sinus floor', () => viewer?.editBone(im.id)),
+      );
+    }
+    // (On a line of its own under the row, the two kept together.)
+    const both = document.createElement('div');
+    both.className = 'mark-group';
+    both.append(row, bone);
+    return both;
+  }
   return row;
 }
 
@@ -971,6 +1001,7 @@ function preparePrint(): boolean {
       const text = el('div', '', row);
       el('div', 'print-size', text, im.name && im.name !== im.tag ? `${im.name}  ·  ${im.size}` : im.size);
       if (im.abutment) el('div', '', text, im.abutment);
+      if (im.bone) el('div', '', text, im.bone);
     }
   }
   el('div', 'print-foot', sheet, 'Reconstructed from the CT scan with CT viewer. The bar on the picture is 20 mm.');
@@ -979,12 +1010,13 @@ function preparePrint(): boolean {
 }
 
 /** What the print-out is to show, as last chosen: implants when there are any, and nothing else, until the user says otherwise. */
-const printShow = { implants: true, nerves: false, sinus: false };
+const printShow = { implants: true, nerves: false, sinus: false, bone: false };
 const printMenu = $('print-menu');
 const printItems: [keyof typeof printShow, string, string, string][] = [
   ['implants', 'print-implants', 'Implants and labels', 'none placed'],
   ['nerves', 'print-nerves', 'Nerve canals', 'open Nerve first'],
   ['sinus', 'print-sinus', 'Sinus outline', 'none found'],
+  ['bone', 'print-bone', 'Bone height', 'none measured'],
 ];
 
 /** Print on the panoramic: a small menu under the button, of what the page is to show, and Print. */
@@ -1014,6 +1046,21 @@ for (const [key, id] of printItems) {
     $(id).setAttribute('aria-checked', String(printShow[key]));
   });
 }
+let boneEditing = 0;
+$('bone-done').addEventListener('click', () => viewer?.editBone(null));
+$('bone-reset').addEventListener('click', () => viewer?.resetBone(boneEditing));
+
+// Bone height: a switch in the implants window, kept for the next scan.
+let boneShown = recall('ctv.boneHeight') === '1';
+$('bone-switch').addEventListener('click', () => {
+  boneShown = !boneShown;
+  remember('ctv.boneHeight', boneShown ? '1' : '0');
+  $('bone-switch').setAttribute('aria-checked', String(boneShown));
+  viewer?.setBoneShown(boneShown);
+});
+$('bone-switch').setAttribute('aria-checked', String(boneShown));
+viewer?.setBoneShown(boneShown);
+
 $('print-go').addEventListener('click', () => {
   printMenu.hidden = true;
   if (preparePrint()) window.print();

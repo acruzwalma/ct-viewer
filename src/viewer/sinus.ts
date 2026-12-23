@@ -88,7 +88,8 @@ export class Sinus {
   }
 
   /** True when a place of the scan (voxels) lies in a sinus: in its air or in what lines its floor. */
-  private inside(voxel: Vec3): boolean {
+  /** Whether a place of the scan (a voxel) is in a sinus that was found: its air or its lining. */
+  inside(voxel: Vec3): boolean {
     const g = this.got;
     if (!g || !g.label.length) return false;
     const c = this.inBlock(voxel);

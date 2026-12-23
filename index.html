@@ -55,6 +55,7 @@
               <div id="marks-head" class="menu-label marks-head" title="Drag this bar to float the list over the views"><span>Implants and measurements</span><span id="marks-voxel"></span><button id="marks-dock" class="marks-dock" title="Put the list back in the top bar" aria-label="Put the list back in the top bar" hidden>✕</button></div>
               <div id="marks-list" class="marks-list"></div>
               <div class="menu-sep"></div>
+              <button id="bone-switch" role="menuitemcheckbox" aria-checked="false" title="For each implant, the bone from the crest of the ridge to the top of the nerve canal or the floor of the sinus, along the implant's own line. Edit opens the line to be corrected"><span>Bone height</span></button>
               <button role="menuitem" data-act="copy-marks"><span>Copy all as text</span></button>
               <button role="menuitem" data-act="clear-marks"><span>Delete all</span></button>
             </div>
@@ -198,6 +199,11 @@
             </div>
           </div>
 
+          <div id="bone-bar" class="nerve-bar" hidden>
+            <span id="bone-text"></span>
+            <button id="bone-reset" class="btn" hidden title="Back to what the viewer measures">Reset</button>
+            <button id="bone-done" class="btn primary" title="Finish changing this line, and close the view along the implant">Done</button>
+          </div>
           <div id="nerve-bar" class="nerve-bar" hidden>
             <span id="nerve-text">Looking for the nerve canals…</span>
             <button id="nerve-draw" class="btn" hidden>Draw canal</button>
@@ -219,6 +225,7 @@
       <button id="print-implants" role="menuitemcheckbox" aria-checked="true"><span>Implants and labels</span></button>
       <button id="print-nerves" role="menuitemcheckbox" aria-checked="false"><span>Nerve canals</span></button>
       <button id="print-sinus" role="menuitemcheckbox" aria-checked="false"><span>Sinus outline</span></button>
+      <button id="print-bone" role="menuitemcheckbox" aria-checked="false"><span>Bone height</span></button>
       <div class="menu-sep"></div>
       <button id="print-go" role="menuitem" class="menu-go"><span>Print</span></button>
     </div>
