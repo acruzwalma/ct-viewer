@@ -35,6 +35,9 @@ const dropzone = $('dropzone');
 const pickFolder = $<HTMLInputElement>('pick-folder');
 const pickFiles = $<HTMLInputElement>('pick-files');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
+const leaveDialog = $<HTMLDialogElement>('leave-dialog');
+/** Whether a dialog is up, and the keys are its own. */
+const dialogOpen = () => helpDialog.open || leaveDialog.open;
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#tools [data-tool]'));
 const layoutButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#layouts [data-layout]'));
 const viewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#views [data-view]'));
@@ -335,6 +338,8 @@ function fail(e: unknown, token: number): void {
  */
 async function open(pending: Promise<FileSource[]> | (() => Promise<FileSource[]>)): Promise<void> {
   if (!viewer) return;
+  // Another scan takes this one's place, and what was marked on it goes: said first.
+  if (volume && !loading && !(await askLeave('Open the new scan'))) return;
   const token = ++loadToken;
   // The ring first, before anything that takes time.
   notices.replaceChildren();
@@ -923,10 +928,53 @@ else void forgetScan();
  * Closes the scan by reloading the page: the one way to be sure that every copy of it, in memory,
  * in the workers and on the graphics card, is let go.
  */
-function closeScan(): void {
+async function closeScan(): Promise<void> {
+  if (volume && !(await askLeave('Close scan'))) return;
+  leaving = true;
   document.getElementById('app')!.hidden = true;
   location.reload();
 }
+
+// ---- nothing is saved: say so before a scan is let go -----------------------------------
+
+/** The user has agreed to let the scan go: the browser need not ask again. */
+let leaving = false;
+let answerLeave: ((go: boolean) => void) | null = null;
+
+/**
+ * Says that nothing is saved, and asks whether to go on. `go` names the button that goes on; with
+ * null there is nothing to decide, only the reminder and a button to put it away. Resolves true
+ * to go on.
+ */
+function askLeave(go: string | null): Promise<boolean> {
+  if (leaveDialog.open) return Promise.resolve(false);
+  const on = $('leave-go') as HTMLButtonElement;
+  on.hidden = go === null;
+  if (go) on.textContent = go;
+  $('leave-stay').textContent = go === null ? 'OK' : 'Go back';
+  closeMenus();
+  leaveDialog.showModal();
+  $('leave-stay').focus();
+  return new Promise((resolve) => (answerLeave = resolve));
+}
+
+$('leave-go').addEventListener('click', () => leaveDialog.close('go'));
+$('leave-stay').addEventListener('click', () => leaveDialog.close());
+// (Escape closes it too, as "go back".)
+leaveDialog.addEventListener('close', () => {
+  answerLeave?.(leaveDialog.returnValue === 'go');
+  answerLeave = null;
+  leaveDialog.returnValue = '';
+});
+
+// Closing the window or the tab with a scan open. The browser asks in its own words, which a page
+// cannot change; ours are put on the page as well, for whoever stays to read.
+window.addEventListener('beforeunload', (e) => {
+  if (!volume || leaving) return;
+  e.preventDefault();
+  e.returnValue = '';
+  void askLeave(null);
+});
 
 $('built').textContent = `Version of ${__BUILT__}`;
 
@@ -938,11 +986,11 @@ window.addEventListener('keydown', (e) => {
     viewer?.cancelMeasurement();
   }
   // Ctrl+Z (Cmd+Z on a Mac) takes back the last change to an implant, or the last piece moved between the jaws.
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !helpDialog.open) {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !dialogOpen()) {
     if (viewer?.undo()) e.preventDefault();
     return;
   }
-  if (e.ctrlKey || e.metaKey || e.altKey || helpDialog.open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || dialogOpen()) return;
   const target = e.target as HTMLElement;
   // Enter applies what has been painted while the separation of the jaws is being adjusted.
   if (e.key === 'Enter' && target.tagName !== 'BUTTON' && viewer?.applyAdjust()) {

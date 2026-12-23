@@ -1872,3 +1872,20 @@ kbd {
   transform: translateY(-50%);
   opacity: 0.6;
 }
+
+/* "Nothing is saved", before a scan is let go. */
+.dialog.leave {
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.dialog.leave p {
+  margin: 0 0 18px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

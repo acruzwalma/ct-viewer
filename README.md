@@ -214,7 +214,13 @@ npm run dev
 - Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
-- Measurements and implants are not saved; they are cleared when another scan is opened or the page closes.
+- Measurements and implants are not saved; they are cleared when another scan is opened or the page closes. The viewer
+  says so first: “Close this scan”, and opening another scan over one, bring up “Nothing is
+  saved: this program does not save any data. Please take any screenshots you need before
+  closing”, with Go back as the first choice. Closing the window or the tab with a scan open
+  brings up the browser's own question instead (“Leave site? Changes you made may not be
+  saved”, or the like): a page cannot change those words, so the viewer's own reminder is on the
+  page for whoever chooses to stay. Nothing is asked on the start screen.
 - The "middle of the teeth" an abutment aims at is an estimate: the jaw curve the panoramic found,
   3.5 mm from the bite. It ran within 1 to 2 mm of the middle of the molar crowns on the test
   scans; it has not been checked against the cingulum of front teeth or in a jaw with no teeth.
