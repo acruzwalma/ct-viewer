@@ -187,8 +187,8 @@ export class Nerve {
   }
 
   /** The canals for the panoramic. */
-  lines(): NerveLine[] {
-    if (!this.shown || !this.opened) return [];
+  lines(print = false): NerveLine[] {
+    if ((!this.shown && !print) || !this.opened) return [];
     return this.sides
       .map((s, id) => {
         const hot = this.hot && this.hot.side === id ? this.hot : null;
@@ -198,8 +198,8 @@ export class Nerve {
           points: s.state !== 'none' ? s.points : null,
           kind: s.kind,
           confirmed: s.confirmed,
-          handles: this.changing(id) ? this.handles(s).map((h) => ({ voxel: h.voxel, end: h.kind !== 0, hot: !!hot && (h.anchor >= 0 ? hot.anchor === h.anchor : hot.anchor === -2 && hot.step === h.s), chosen: h.anchor >= 0 && this.chosen?.side === id && this.chosen.index === h.anchor })) : [],
-          ghost: this.changing(id) && hot && hot.anchor === -1 && line && s.state !== 'none' ? this.place(s, hot.step, line[2 * hot.step], line[2 * hot.step + 1]) : null,
+          handles: this.changing(id) && !print ? this.handles(s).map((h) => ({ voxel: h.voxel, end: h.kind !== 0, hot: !!hot && (h.anchor >= 0 ? hot.anchor === h.anchor : hot.anchor === -2 && hot.step === h.s), chosen: h.anchor >= 0 && this.chosen?.side === id && this.chosen.index === h.anchor })) : [],
+          ghost: this.changing(id) && !print && hot && hot.anchor === -1 && line && s.state !== 'none' ? this.place(s, hot.step, line[2 * hot.step], line[2 * hot.step + 1]) : null,
         };
       })
       .filter((l) => l.points || l.handles.length);

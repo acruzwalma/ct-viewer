@@ -24,6 +24,13 @@ import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | 'implant' | 'nerve' | MeasureKind;
 export type Layout = 'focus' | 'row';
 
+/** What a print-out of the panoramic is to show. */
+export interface PrintChoice {
+  implants: boolean;
+  nerves: boolean;
+  sinus: boolean;
+}
+
 /** An implant as the printed panoramic lists it. */
 export interface PrintedImplant {
   /** The short label it carries on the picture. */
@@ -32,8 +39,6 @@ export interface PrintedImplant {
   name: string;
   size: string;
   abutment: string | null;
-  /** What it lies near (a nerve canal), and whether too near. */
-  near: { text: string; near: boolean }[];
 }
 
 export interface ViewerEvents {
@@ -51,8 +56,8 @@ export interface ViewerEvents {
   onSinus(found: [boolean, boolean] | null): void;
   /** The limit the user set in the abutment angles window, to be remembered. */
   onAngleLimit(degrees: number): void;
-  /** Print was pressed on the panoramic. */
-  onPrint(): void;
+  /** Print was pressed on the panoramic; `at` is where the button is on the screen. */
+  onPrint(at: DOMRect): void;
 }
 
 export type ViewMode = 'slices' | 'pano' | 'three';
@@ -398,8 +403,8 @@ export class Viewer {
         this.applyLayout();
       },
       sections: () => this.sectionPane.marks(),
-      sinusFloor: () => this.sinus.floor(),
-      nerves: () => this.nerve.lines(),
+      sinusFloor: (hidden) => this.sinus.floor(hidden),
+      nerves: (print) => this.nerve.lines(print),
       nervePress: (id, handle, step, col, row) => !!this.pano && this.nerve.pressPano(id, handle, step, this.pano.toVoxel(col, row)),
       nerveDrag: (col, row) => {
         if (this.pano) this.nerve.dragPano(this.pano.toVoxel(col, row));
@@ -459,7 +464,7 @@ export class Viewer {
         return true;
       },
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
-      print: () => this.events.onPrint(),
+      print: (at) => this.events.onPrint(at),
     });
     this.cutPane = new CutPane(this.grid, this.renderer, {
       tool: () => this.tool,
@@ -961,22 +966,26 @@ export class Viewer {
 
   /**
    * The panoramic for the printer: the whole of it as a picture about `wide` pixels across, with
-   * the implants on it, and what the list says of each implant, in the list's order. `tag` is the short label an implant carries there. Null when there is
+   * what was asked for of the implants, the nerve canals and the sinus outline on it (where there
+   * are any), and for the implants their size and abutment, in the list's order. `tag` is the short label an implant carries there. Null when there is
    * no panoramic.
    */
-  printable(wide = 3000): { picture: HTMLCanvasElement; implants: PrintedImplant[] } | null {
-    const pano = this.pano;
-    const picture = pano ? this.panoPane.picture(wide, this.invert) : null;
-    if (!pano || !picture) return null;
-    const implants = this.implants.items.map((im) => {
-        const nerve = Nerve.text(this.nerveGap(im));
-        return {
-          tag: Implants.shortName(im), name: im.name?.trim() ?? '', size: Implants.sizeText(im),
-          abutment: im.abutment ? this.implants.abutmentText(im) : null,
-          near: nerve ? [nerve] : [],
-        };
-      });
+  printable(show: PrintChoice, wide = 3000): { picture: HTMLCanvasElement; implants: PrintedImplant[] } | null {
+    const can = this.printChoices();
+    const on = { implants: show.implants && can.implants > 0, nerves: show.nerves && can.nerves, sinus: show.sinus && can.sinus };
+    const picture = this.pano ? this.panoPane.picture(wide, this.invert, on) : null;
+    if (!picture) return null;
+    const implants = !on.implants ? [] : this.implants.items.map((im) => ({
+      tag: Implants.shortName(im), name: im.name?.trim() ?? '', size: Implants.sizeText(im),
+      abutment: im.abutment ? this.implants.abutmentText(im) : null,
+    }));
     return { picture, implants };
+  }
+
+  /** What there is that a print-out could show: how many implants, nerve canals (once the Nerve tool has been opened on them), a sinus. */
+  printChoices(): { implants: number; nerves: boolean; sinus: boolean } {
+    const nerve = this.nerve.status;
+    return { implants: this.implants.items.length, nerves: nerve.opened && nerve.canals > 0, sinus: !!this.sinus.found?.some(Boolean) };
   }
 
   /** What the list says of an implant and the nearest sinus, or null when none is near. */

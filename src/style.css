@@ -1999,8 +1999,7 @@ kbd {
     text-align: center;
   }
 
-  .print-size,
-  .print-near {
+  .print-size {
     font-weight: 700;
   }
 
@@ -2008,4 +2007,28 @@ kbd {
     font-size: 8pt;
     color: #444;
   }
+}
+
+/* The Print menu under the panoramic's Print button. */
+.menu > button:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.menu > button:disabled:hover {
+  background: none;
+}
+
+.menu > button.menu-go {
+  justify-content: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-align: center;
+}
+
+.menu > button.menu-go:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
 }

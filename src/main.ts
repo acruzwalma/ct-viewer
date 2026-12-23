@@ -114,7 +114,7 @@ try {
       current = [center, width];
       markPresets();
     },
-    onPrint: printPano,
+    onPrint: openPrintMenu,
     onNerve(status) {
       nerve = status;
       const text = $('nerve-text');
@@ -946,7 +946,7 @@ const sheet = $('print-sheet');
  * panoramic to print.
  */
 function preparePrint(): boolean {
-  const made = viewer?.printable();
+  const made = viewer?.printable(printShow);
   if (!made) return false;
   const el = (tag: string, cls: string, parent: HTMLElement, text?: string) => {
     const e = document.createElement(tag);
@@ -971,7 +971,6 @@ function preparePrint(): boolean {
       const text = el('div', '', row);
       el('div', 'print-size', text, im.name && im.name !== im.tag ? `${im.name}  ·  ${im.size}` : im.size);
       if (im.abutment) el('div', '', text, im.abutment);
-      for (const n of im.near) el('div', n.near ? 'print-near' : '', text, n.text);
     }
   }
   el('div', 'print-foot', sheet, 'Reconstructed from the CT scan with CT viewer. The bar on the picture is 20 mm.');
@@ -979,9 +978,53 @@ function preparePrint(): boolean {
   return true;
 }
 
-function printPano(): void {
-  if (preparePrint()) window.print();
+/** What the print-out is to show, as last chosen: implants when there are any, and nothing else, until the user says otherwise. */
+const printShow = { implants: true, nerves: false, sinus: false };
+const printMenu = $('print-menu');
+const printItems: [keyof typeof printShow, string, string, string][] = [
+  ['implants', 'print-implants', 'Implants and labels', 'none placed'],
+  ['nerves', 'print-nerves', 'Nerve canals', 'open Nerve first'],
+  ['sinus', 'print-sinus', 'Sinus outline', 'none found'],
+];
+
+/** Print on the panoramic: a small menu under the button, of what the page is to show, and Print. */
+function openPrintMenu(at: DOMRect): void {
+  if (!viewer) return;
+  if (!printMenu.hidden) {
+    printMenu.hidden = true;
+    return;
+  }
+  const can = viewer.printChoices();
+  for (const [key, id, label, none] of printItems) {
+    const item = $(id) as HTMLButtonElement;
+    const there = key === 'implants' ? can.implants > 0 : can[key];
+    item.disabled = !there;
+    item.setAttribute('aria-checked', String(there && printShow[key]));
+    item.querySelector('span')!.textContent = there ? label : `${label}  (${none})`;
+  }
+  closeMenus();
+  printMenu.hidden = false;
+  printMenu.style.left = `${Math.round(Math.max(8, at.right - printMenu.offsetWidth))}px`;
+  printMenu.style.top = `${Math.round(at.bottom + 6)}px`;
 }
+
+for (const [key, id] of printItems) {
+  $(id).addEventListener('click', () => {
+    printShow[key] = !printShow[key];
+    $(id).setAttribute('aria-checked', String(printShow[key]));
+  });
+}
+$('print-go').addEventListener('click', () => {
+  printMenu.hidden = true;
+  if (preparePrint()) window.print();
+});
+// A press anywhere else, or Escape, closes it.
+window.addEventListener('pointerdown', (e) => {
+  if (!printMenu.hidden && !(e.target as HTMLElement).closest?.('#print-menu, .pane-btn-text')) printMenu.hidden = true;
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') printMenu.hidden = true;
+});
 
 // Print asked for from the browser's own menu, or with Ctrl+P, while the panoramic is on screen: the same page.
 window.addEventListener('beforeprint', () => {

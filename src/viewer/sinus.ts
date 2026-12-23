@@ -350,10 +350,11 @@ export class Sinus {
   /**
    * The floor of each sinus as places of the scan (voxels): under every other column of the
    * copy, the lowest place that is still sinus. For the panoramic, which draws it as a line.
+   * `hidden` gives it even while the outline is switched off (for a print-out that asks for it).
    */
-  floor(): Vec3[][] {
+  floor(hidden = false): Vec3[][] {
     const g = this.got;
-    if (!this.shown || !g || !g.label.length) return NONE;
+    if ((!this.shown && !hidden) || !g || !g.label.length) return NONE;
     const up = this.up;
     const axis = this.axis;
     if (this.floors) return this.floors;

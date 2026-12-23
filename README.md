@@ -214,15 +214,18 @@ npm run dev
 - Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
-- Print, on the panoramic, lays out one landscape page: the panoramic across the page (drawn
-  again about 3000 pixels wide, at the brightness the view is set to, whatever part the view is
-  zoomed to, less any empty black at its left and right, which makes it up to a fifth larger on
-  the public scans), with R, L and a 20 mm bar; any implants on it as the view draws them, each with its
-  short label; and under it a box that lists each implant by that label with its size, its
-  abutment, and what the list says of the nerve canal. The patient's name is left
-  off while “hide patient” is on. The browser's own Print (Ctrl+P) gives the same page while the
-  panoramic view is showing. Nerve canals, the sinus outline, measurements and the cross-section
-  marks are not printed. The page is not life-size: the bar gives its scale.
+- Print, on the panoramic, opens a small menu of what the page is to show, and a Print button:
+  “Implants and labels” (on when implants are placed), “Nerve canals” (off; offered once the
+  Nerve tool has been opened, and drawn as they stand, green where confirmed and amber where
+  not, even while they are switched off in the viewer) and “Sinus outline” (off; offered when a
+  sinus was found). The choices are kept until the page is closed. The page is one landscape
+  sheet: the panoramic across it (drawn again about 3000 pixels wide, at the brightness the view
+  is set to, whatever part the view is zoomed to, less any empty black at its left and right,
+  which makes it up to a fifth larger on the public scans), with R, L and a 20 mm bar; and, with
+  implants on it, a box under it that lists each implant by its short label with its size and
+  abutment. The patient's name is left off while “hide patient” is on. The browser's own Print
+  (Ctrl+P) gives the same page while the panoramic view is showing. Measurements and the
+  cross-section marks are not printed. The page is not life-size: the bar gives its scale.
 - Measurements and implants are not saved; they are cleared when another scan is opened or the page closes. The viewer
   says so first: “Close this scan”, and opening another scan over one, bring up “Nothing is
   saved: this program does not save any data. Please take any screenshots you need before
@@ -308,6 +311,9 @@ The owner's list of future features, in the order they were asked for:
    dimension of occlusion (VDO)
 10. Automatic detection of the nerve canals and the sinuses: both built (see above); the nerve canals as a
     proposal the user confirms or corrects
+11. Bone height at each implant site: from the alveolar crest to the top of the nerve canal, or
+    to the floor of the sinus, at the centre of the implant; a switch shows it in the implants
+    window and on the print-out
 
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
