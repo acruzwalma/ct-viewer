@@ -32,7 +32,7 @@ export interface PrintedImplant {
   name: string;
   size: string;
   abutment: string | null;
-  /** What it lies near (a sinus, a nerve canal), and whether too near. */
+  /** What it lies near (a nerve canal), and whether too near. */
   near: { text: string; near: boolean }[];
 }
 
@@ -969,12 +969,11 @@ export class Viewer {
     const picture = pano ? this.panoPane.picture(wide, this.invert) : null;
     if (!pano || !picture) return null;
     const implants = this.implants.items.map((im) => {
-        const sinus = this.sinusOf(im);
         const nerve = Nerve.text(this.nerveGap(im));
         return {
           tag: Implants.shortName(im), name: im.name?.trim() ?? '', size: Implants.sizeText(im),
           abutment: im.abutment ? this.implants.abutmentText(im) : null,
-          near: [sinus, nerve].filter((x): x is { text: string; near: boolean } => !!x),
+          near: nerve ? [nerve] : [],
         };
       });
     return { picture, implants };

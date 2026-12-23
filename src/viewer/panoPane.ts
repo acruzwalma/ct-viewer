@@ -587,15 +587,35 @@ export class PanoPane {
   }
 
   /**
-   * The whole panoramic as a picture for the printer, about `wide` pixels across, at the
-   * brightness the view is set to, whatever part of it the view is showing: with the implants as
+   * The panoramic as a picture for the printer, about `wide` pixels across, at the brightness
+   * the view is set to, whatever part of it the view is showing, less the empty black at its sides: with the implants as
    * the view draws them, R and L, and a bar to measure by.
    */
   picture(wide: number, invert: boolean): HTMLCanvasElement | null {
     const im = this.image;
     if (!im) return null;
-    const [wMm, hMm] = this.sizeMm();
-    const W = Math.round(Math.max(wide, im.width));
+    const hMm = this.sizeMm()[1];
+    // Columns at either side that show nothing (all but black at the view's brightness) are left
+    // off, so that what there is to see is larger on the page. A column shows something when more
+    // than a fiftieth of it is brighter than a dark grey; 3 mm are kept beyond the outermost such.
+    const dark = this.center + (0.14 - 0.5) * Math.max(1, this.width);
+    const shows = (col: number) => {
+      let n = 0;
+      for (let y = 0; y < im.height; y++) if (im.data[y * im.width + col] > dark) n++;
+      return n > im.height / 50;
+    };
+    const margin = Math.round(3 / im.mmPerCol);
+    let c0 = 0;
+    let c1 = im.width - 1;
+    while (c0 < c1 && !shows(c0)) c0++;
+    while (c1 > c0 && !shows(c1)) c1--;
+    c0 = Math.max(0, c0 - margin);
+    c1 = Math.min(im.width - 1, c1 + margin);
+    // (Nothing to see at all, or next to nothing left: the whole image.)
+    if (c1 - c0 < im.width / 4) [c0, c1] = [0, im.width - 1];
+    const cols = c1 - c0 + 1;
+    const wMm = cols * im.mmPerCol;
+    const W = Math.round(Math.max(wide, cols));
     const H = Math.round((W * hMm) / wMm);
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -605,11 +625,11 @@ export class PanoPane {
 
     // The image enlarged smoothly (a cubic through four neighbours each way): first along the
     // rows, then down the columns, and through the brightness window last.
-    const taps = (n: number, from: number) => {
+    const taps = (n: number, from: number, first = 0, count = from) => {
       const at = new Int32Array(4 * n);
       const weight = new Float32Array(4 * n);
       for (let q = 0; q < n; q++) {
-        const x = ((q + 0.5) * from) / n - 0.5;
+        const x = first + ((q + 0.5) * count) / n - 0.5;
         const x0 = Math.floor(x);
         const t = x - x0;
         const w = [((-t + 2) * t - 1) * t * 0.5, ((3 * t - 5) * t * t + 2) * 0.5, ((-3 * t + 4) * t + 1) * t * 0.5, (t - 1) * t * t * 0.5];
@@ -620,7 +640,7 @@ export class PanoPane {
       }
       return { at, weight };
     };
-    const across = taps(W, im.width);
+    const across = taps(W, im.width, c0, cols);
     const down = taps(H, im.height);
     const rows = new Float32Array(W * im.height);
     for (let y = 0; y < im.height; y++) {
@@ -654,9 +674,12 @@ export class PanoPane {
     const screen = 1200;
     const keep = { rect: this.rect, zoom: this.zoom, panX: this.panX, panY: this.panY, fit: this.fit };
     this.rect = { ...this.rect, x: 0, y: 0, w: screen, h: (screen * H) / W };
-    this.zoom = 1;
-    this.panX = this.panY = 0;
     this.fit = 1;
+    this.zoom = 1;
+    // (Zoomed and moved so that the columns kept fill it.)
+    this.zoom = screen / wMm / this.scale();
+    this.panX = (c0 + cols / 2) * im.mmPerCol - (im.width * im.mmPerCol) / 2;
+    this.panY = 0;
     try {
       ctx.setTransform(W / screen, 0, 0, W / screen, 0, 0);
       this.drawImplants(ctx, false);
