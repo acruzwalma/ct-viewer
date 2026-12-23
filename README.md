@@ -226,9 +226,18 @@ npm run dev
   it has no jaw menu. The separation and its corrections are not kept when the scan is closed.
 - The sinuses are found on the reduced copy of the scan (about 0.5 mm), so the edge of a sinus,
   and with it the distance to an implant, is known to about half a millimetre; the figure errs
-  on the small side. A sinus with no air in it (filled completely) is not found, and neither is
-  one the scan stops below. The finder was checked by eye on 28 public scans: it found 47 of the
-  48 sinuses in view. It needs the jaw separation, which now runs in the background as soon as a
+  on the small side. A sinus with no air in it (filled completely, or mostly) is not found. Where the scan
+  stops at the top within a sinus, what shows of it is found once about 7 to 10 mm of it is in
+  view: on the 28 public scans cropped that way, 43 of 45 sinuses with the top cut 10 mm above
+  the sinus floor, 30 of 37 at 7 mm and 12 of 23 at 5 mm (before: 14, then none); against the
+  sinuses clinicians marked on the large-field scans of the ToothFairy2 set, all of which are cut
+  off like that, 8 of 9 on held-back scans and 30 of 45 on the others (before: none and 2), most
+  of the rest being sinuses largely filled with soft tissue. Air that reaches the side of the scan
+  is the open air round the head and is never called a sinus: with the cheek taken away from the
+  public scans the finder used to call such air a sinus on up to 19 of 25 scans, and now on none.
+  One thing else was called a sinus in those tests (about 1 cm³, on one scan, with the top cut
+  exactly at the sinus floor). The finder was checked by eye on 28 public scans: it found 47 of the
+  48 sinuses in view. It needs the jaw separation, which runs in the background as soon as a
   scan is in.
 - The nerve canal proposal is a guess to be checked, not a finding, which is why nothing is
   measured against it until the user has made it theirs. How good a guess: the networks were

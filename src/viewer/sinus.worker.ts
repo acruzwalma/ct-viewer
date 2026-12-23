@@ -7,12 +7,19 @@
 //      closes the opening into the nose, however wide, and leaves each sinus as a piece of its
 //      own. The largest piece in the right place on each side is that side's sinus; if nothing is
 //      left, the same with a shallow layer taken off.
+//      Two things are allowed for. A piece that, with the same layer taken off, still reaches the
+//      side of the scan through the air is the open air round the head, and never a sinus (in a
+//      narrow face, or with the cheek drawn back, that air lies where a sinus could). And where
+//      the scan stops at the top, a sinus may be cut through: the air is not worn away from above
+//      there, less of it is asked for, and its middle may lie lower.
 //   3. The piece grown back to the full air space.
 //   4. Under it, column by column, down through whatever lines the sinus to the bone: its floor.
 //   5. How far every place near a sinus is from it, so the page can tell at once how much bone
 //      lies between an implant and the sinus.
 //
-// Checked on 28 public scans from three makes of machine.
+// Checked on 28 public scans from three makes of machine, on the same scans cropped the way a
+// small field of view crops them, and against the sinuses clinicians marked on the large-field
+// scans of the ToothFairy2 set (University of Modena and Reggio Emilia, CC BY-SA 4.0).
 
 import type { JawWhere, OcclusalPlane } from './jaws.worker';
 
@@ -49,6 +56,8 @@ export interface SinusResponse {
 const BITES = [3.2, 1.6];
 /** The least a piece may hold (cm3) after each of those, and the most. */
 const LEAST = [0.25, 1.0];
+/** The same for a sinus the top of the scan cuts through. */
+const CUT_LEAST = [0.06, 0.25];
 const MOST = 40;
 /** Where a sinus may be: mm above the bite, mm to the side of the middle line, and how far behind the front teeth. */
 const ABOVE = [12, 55];
@@ -228,6 +237,8 @@ function find(req: SinusRequest): SinusResponse {
     }
   }
   if (a1 < 0 || wB < 0) return empty();
+  // Whether the scan stops at the top of the part looked at: a sinus may then be cut through.
+  const cutTop = up > 0 ? wB === nw - 1 : wA === 0;
   a0 = Math.max(0, a0 - 1);
   b0 = Math.max(0, b0 - 1);
   a1 = Math.min(nu - 1, a1 + 1);
@@ -266,6 +277,19 @@ function find(req: SinusRequest): SinusResponse {
       }
     }
   }
+  // Where the scan stops at the top, the air is taken to go on above it: a sinus the scan cuts
+  // through is then not worn away from above as if it had a roof there, and what is left of it is
+  // enough to be found. (The block's top face, which holds nothing, stands in for that air while
+  // the depths are worked out.)
+  const topZ = up > 0 ? sw - 1 : 0;
+  if (cutTop) {
+    for (let y = 1; y < sb - 1; y++) {
+      for (let x = 1; x < sa - 1; x++) {
+        const l = x * tU + y * tV + topZ * tW;
+        if (deep[l - up * tW]) deep[l] = 255;
+      }
+    }
+  }
   // How deep inside that air each voxel is, in steps.
   for (let l = 0; l < N; l++) {
     const d = deep[l];
@@ -282,6 +306,78 @@ function find(req: SinusRequest): SinusResponse {
     }
   }
 
+  // The open air round the head, so that it is never taken for a sinus: all the air of these
+  // slices, right across the scan, with the same layer taken off as below; whatever of it then
+  // still reaches the side of the scan is open air. (Not the top of the scan: a sinus may be cut
+  // off there. A sinus is shut away from the side of the scan by its own walls, and from the nose
+  // by the layer taken off.) Worked out for each depth of layer when it is first asked for.
+  const wide = nu * nv;
+  const allDeep = new Uint8Array(wide * sw);
+  for (let z = 0; z < sw; z++) {
+    const w = (wA + z) * sW;
+    const base = z * wide;
+    for (let b = 0; b < nv; b++) for (let a = 0; a < nu; a++) if (data[a * sU + b * sV + w] < level) allDeep[base + a + nu * b] = 255;
+  }
+  // (Beyond the scan, in every direction, counts as air: the open air is not worn away where the scan stops.)
+  for (let z = 0; z < sw; z++) {
+    for (let b = 0; b < nv; b++) {
+      for (let a = 0; a < nu; a++) {
+        const l = a + nu * b + wide * z;
+        const d = allDeep[l];
+        if (!d) continue;
+        const m = Math.min(a > 0 ? allDeep[l - 1] : 255, b > 0 ? allDeep[l - nu] : 255, z > 0 ? allDeep[l - wide] : 255);
+        if (m + 1 < d) allDeep[l] = m + 1;
+      }
+    }
+  }
+  for (let z = sw - 1; z >= 0; z--) {
+    for (let b = nv - 1; b >= 0; b--) {
+      for (let a = nu - 1; a >= 0; a--) {
+        const l = a + nu * b + wide * z;
+        const d = allDeep[l];
+        if (!d) continue;
+        const m = Math.min(a < nu - 1 ? allDeep[l + 1] : 255, b < nv - 1 ? allDeep[l + nu] : 255, z < sw - 1 ? allDeep[l + wide] : 255);
+        if (m + 1 < d) allDeep[l] = m + 1;
+      }
+    }
+  }
+  const openAir = (r: number): Uint8Array => {
+    const open = new Uint8Array(wide * sw);
+    const todo = new Int32Array(wide * sw);
+    let tail = 0;
+    const take = (l: number) => {
+      if (allDeep[l] > r && !open[l]) {
+        open[l] = 1;
+        todo[tail++] = l;
+      }
+    };
+    for (let z = 0; z < sw; z++) {
+      for (let b = 0; b < nv; b++) {
+        take(nu * b + wide * z);
+        take(nu - 1 + nu * b + wide * z);
+      }
+      for (let a = 0; a < nu; a++) {
+        take(a + wide * z);
+        take(a + nu * (nv - 1) + wide * z);
+      }
+    }
+    for (let head = 0; head < tail; head++) {
+      const l = todo[head];
+      const a = l % nu;
+      const b = Math.floor(l / nu) % nv;
+      const z = Math.floor(l / wide);
+      if (a > 0) take(l - 1);
+      if (a < nu - 1) take(l + 1);
+      if (b > 0) take(l - nu);
+      if (b < nv - 1) take(l + nu);
+      if (z > 0) take(l - wide);
+      if (z < sw - 1) take(l + wide);
+    }
+    return open;
+  };
+
+  if (cutTop) for (let y = 0; y < sb; y++) for (let x = 0; x < sa; x++) deep[x * tU + y * tV + topZ * tW] = 0;
+
   const label = new Uint8Array(N);
   const piece = new Int32Array(N);
   const queue = new Int32Array(N);
@@ -294,6 +390,7 @@ function find(req: SinusRequest): SinusResponse {
   for (let pass = 0; pass < BITES.length; pass++) {
     if (sides[0].found && sides[1].found) break;
     const r = Math.max(2, Math.round(BITES[pass] / mmU));
+    const open = openAir(r);
     piece.fill(0);
     let pieces = 0;
     const best: { id: number; count: number; first: number }[] = [
@@ -309,9 +406,11 @@ function find(req: SinusRequest): SinusResponse {
       piece[l0] = id;
       let sx = 0, sy = 0, sz = 0;
       let low = 1e9;
+      let atTop = false;
       while (head < tail) {
         const l = queue[head++];
         const [x, y, z] = place(l);
+        if (cutTop && z === topZ - up) atTop = true;
         sx += x;
         sy += y;
         sz += z;
@@ -326,10 +425,16 @@ function find(req: SinusRequest): SinusResponse {
         }
       }
       const cm3 = tail * voxelCm3;
-      if (cm3 < LEAST[pass] || cm3 > MOST || low < LOWEST) continue;
+      // (A sinus the scan cuts through shows only its lowest part: less of it is asked for, and its middle may lie lower.)
+      if (cm3 < (atTop ? CUT_LEAST[pass] : LEAST[pass]) || cm3 > MOST || low < LOWEST) continue;
+      // Open to the air round the head: that air, not a sinus.
+      {
+        const [x, y, z] = place(l0);
+        if (open[a0 + x + nu * (b0 + y) + wide * z]) continue;
+      }
       const c = a0 + Math.round(sx / tail) + nu * (b0 + Math.round(sy / tail));
       const h = above(c, wA + sz / tail);
-      if (h < ABOVE[0] || h > ABOVE[1] || back[c] < 0.45 * depth || back[c] > depth + 18) continue;
+      if ((h < ABOVE[0] && !atTop) || h > ABOVE[1] || back[c] < 0.45 * depth || back[c] > depth + 18) continue;
       for (let which = 0; which < 2; which++) {
         const s = side[c] * (which ? 1 : -1);
         if (s >= SIDE[0] && s <= SIDE[1] && !sides[which].found && tail > best[which].count) best[which] = { id, count: tail, first: l0 };
@@ -392,7 +497,10 @@ function find(req: SinusRequest): SinusResponse {
       }
     }
   }
-  for (let l = 0; l < N; l++) if (label[l] === 1 || label[l] === 2) counts[label[l] - 1]++;
+  for (let l = 0; l < N; l++) {
+    if (label[l] !== 1 && label[l] !== 2) continue;
+    counts[label[l] - 1]++;
+  }
   for (let which = 0; which < 2; which++) {
     if (!sides[which].found) continue;
     const sorted = linings[which].sort((p, q) => p - q);
