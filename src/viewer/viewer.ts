@@ -188,6 +188,8 @@ export class Viewer {
   private panoMax = false;
   /** The height the viewer itself last put the views at (the bite, then the occlusal plane), so that it only moves them again if the user has not. */
   private autoHeight: number | null = null;
+  /** The one nerve canal the Nerve tool is to change, as its place among the sides; null for both. */
+  private nerveOnly: number | null = null;
   private panoProgress: (fraction: number | null) => void = () => {};
   private sectionPane!: SectionPane;
   private sectionsMax = false;
@@ -719,8 +721,10 @@ export class Viewer {
     // Adjusting the separation of the jaws is done with Browse in hand: picking any other tool
     // leaves it (paint not yet applied is dropped, as when it is left by its own button).
     if (tool !== 'crosshair' && this.pane3d?.fixing) this.pane3d.setFixing(false);
+    // The nerve canals are changed in the panoramic view only (on the panoramic and its cross-sections).
+    if (tool === 'nerve' && !this.panoOn) tool = 'crosshair';
     this.tool = tool;
-    this.nerve.edit(tool === 'nerve');
+    this.nerve.edit(tool === 'nerve', this.nerveOnly);
     this.grid.dataset.tool = tool;
     this.events.onTool(tool);
   }
@@ -956,10 +960,21 @@ export class Viewer {
     return im ? this.nerveGap(im) : null;
   }
 
+  /**
+   * Takes up the Nerve tool: for both canals (the first time it is opened), or for the patient's
+   * right or left one alone, the other staying confirmed and measured. Only in the panoramic view.
+   */
+  startNerve(side: string | null): void {
+    if (!this.panoOn) return;
+    const index = side ? this.nerve.indexOf(side) : -1;
+    this.nerveOnly = index >= 0 ? index : null;
+    this.setTool('nerve');
+  }
+
   /** Confirms the nerve canals as they stand (and puts the Nerve tool down, which locks them); or forgets the user's changes and starts again from the proposal. */
   confirmNerves(): void {
     this.nerve.confirm();
-    if (this.nerve.status.confirmed) this.setTool('crosshair');
+    this.setTool('crosshair');
   }
 
   /** Clears a side's canal for the user to draw it themselves on the panoramic; or stops taking their clicks as its points. */
@@ -992,10 +1007,12 @@ export class Viewer {
     this.invalidate();
   }
 
-  /** Shows or hides the nerve canals, without changing how they stand. */
+  /** Shows or hides the nerve canals, without changing how they stand; hidden, implants are not measured against them, and they cannot be changed. */
   setNerveShown(on: boolean): void {
+    if (!on && this.tool === 'nerve') this.setTool('crosshair');
     this.nerve.shown = on;
     if (!this.vol) return;
+    this.events.onNerve(this.nerve.status);
     this.events.onMeasurements(this.listed());
     this.invalidate();
   }
@@ -2009,6 +2026,8 @@ export class Viewer {
   }
 
   private applyLayout(): void {
+    // Leaving the panoramic view puts the Nerve tool down: what was changed stays, unconfirmed.
+    if (this.tool === 'nerve' && !this.panoOn) this.setTool('crosshair');
     const mode = this.maximised
       ? 'max'
       : this.threeOn

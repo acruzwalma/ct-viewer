@@ -50,6 +50,11 @@ export interface NerveStatus {
   drawing: boolean;
   /** The side last touched, as the patient's ("right" or "left"), which Redraw and Back to proposal then act on; null before any was. */
   side: string | null;
+  /** The Nerve tool has been opened on this scan; the canals are switched on. */
+  opened: boolean;
+  shown: boolean;
+  /** Each side, the patient's right first: whether it has a canal, whether that is confirmed, and whether it is being changed now. */
+  sides: { name: string; has: boolean; confirmed: boolean; editing: boolean }[];
 }
 
 /** One side's canal for the panoramic: its line as places in the scan (voxels), which steps to draw, and the handles to offer (places in the scan). */
@@ -107,6 +112,8 @@ interface Side {
   /** The user is drawing this side's canal themselves, there being no proposal. */
   drawn: boolean;
   state: 'none' | 'proposed';
+  /** The user has confirmed this canal: it is theirs, drawn green and solid, and measured against implants. */
+  confirmed: boolean;
   /** A trace has been asked for and not yet answered; and whether the points have changed since. */
   waiting: boolean;
   stale: boolean;
@@ -117,7 +124,8 @@ export class Nerve {
   /** Nothing is drawn until the Nerve tool has been opened on this scan. With the tool in hand the canals can be changed; once confirmed they are the user's, and measured. */
   private opened = false;
   private editing = false;
-  private confirmed = false;
+  /** The one side being changed, or null for both (as when the tool is first opened). */
+  private only: number | null = null;
   /** The user is drawing a canal the viewer did not find. */
   private drawing = false;
   /** One worker for each side, so that the two are traced at the same time. */
@@ -150,11 +158,26 @@ export class Nerve {
       canals,
       missing: this.sides.length - canals,
       editing: this.editing,
-      confirmed: this.confirmed && canals > 0,
+      confirmed: canals > 0 && this.sides.every((s) => s.state === 'none' || s.confirmed),
       changed: this.sides.some((s) => s.anchors.length > 0 || s.drawn),
       drawing: this.drawing,
       side: this.nameOf(this.touched),
+      opened: this.opened,
+      shown: this.shown,
+      sides: this.sides
+        .map((s, i) => ({ name: this.nameOf(i) ?? (i ? 'left' : 'right'), has: s.state !== 'none', confirmed: s.confirmed && s.state !== 'none', editing: this.changing(i) }))
+        .sort((a, b) => (a.name === b.name ? 0 : a.name === 'right' ? -1 : 1)),
     };
+  }
+
+  /** Whether a side is being changed now. */
+  private changing(index: number): boolean {
+    return this.editing && (this.only === null || this.only === index);
+  }
+
+  /** The side that is the patient's right or left, as its place among the sides; -1 when there is none. */
+  indexOf(name: string): number {
+    return this.sides.findIndex((_, i) => this.nameOf(i) === name);
   }
 
   private nameOf(index: number | null): string | null {
@@ -174,9 +197,9 @@ export class Nerve {
           id,
           points: s.state !== 'none' ? s.points : null,
           kind: s.kind,
-          confirmed: this.confirmed,
-          handles: this.editing ? this.handles(s).map((h) => ({ voxel: h.voxel, end: h.kind !== 0, hot: !!hot && (h.anchor >= 0 ? hot.anchor === h.anchor : hot.anchor === -2 && hot.step === h.s), chosen: h.anchor >= 0 && this.chosen?.side === id && this.chosen.index === h.anchor })) : [],
-          ghost: this.editing && hot && hot.anchor === -1 && line && s.state !== 'none' ? this.place(s, hot.step, line[2 * hot.step], line[2 * hot.step + 1]) : null,
+          confirmed: s.confirmed,
+          handles: this.changing(id) ? this.handles(s).map((h) => ({ voxel: h.voxel, end: h.kind !== 0, hot: !!hot && (h.anchor >= 0 ? hot.anchor === h.anchor : hot.anchor === -2 && hot.step === h.s), chosen: h.anchor >= 0 && this.chosen?.side === id && this.chosen.index === h.anchor })) : [],
+          ghost: this.changing(id) && hot && hot.anchor === -1 && line && s.state !== 'none' ? this.place(s, hot.step, line[2 * hot.step], line[2 * hot.step + 1]) : null,
         };
       })
       .filter((l) => l.points || l.handles.length);
@@ -191,7 +214,8 @@ export class Nerve {
     this.volume = null;
     this.held = null;
     this.busy = false;
-    this.opened = this.editing = this.confirmed = this.drawing = false;
+    this.opened = this.editing = this.drawing = false;
+    this.only = null;
     this.hot = this.chosen = null;
     this.touched = null;
     this.history = [];
@@ -363,7 +387,7 @@ export class Nerve {
     }
     const half = (ns >> 1) + (rows >> 1) * ns;
     const cheek = (cu[half] - mu) * nu[half] + (cv[half] - mv) * nv[half] > 0 ? 1 : -1;
-    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, cheek, first: 0, last: 0, points: null, anchors: [], drawn: false, state: 'none', waiting: false, stale: false };
+    return { ns, nh, nd, plane: planeAt, row0, rows, cu, cv, nu, nv, line: null, shown: null, kind: null, cheek, first: 0, last: 0, points: null, anchors: [], drawn: false, state: 'none', confirmed: false, waiting: false, stale: false };
   }
 
   /** Where a sample of a side's block is in the scan, in its voxels. */
@@ -518,25 +542,35 @@ export class Nerve {
     worker.postMessage(message);
   }
 
-  /** The Nerve tool was taken up or put down. Taking it up shows the canals and makes them changeable, and so no longer confirmed. */
-  edit(on: boolean): void {
-    if (on === this.editing) return;
+  /**
+   * The Nerve tool was taken up or put down. Taking it up shows the canals and makes them
+   * changeable: both of them, or with `only` the one side, the other staying as it is. A canal
+   * being changed is no longer confirmed.
+   */
+  edit(on: boolean, only: number | null = null): void {
+    if (on && (only === null || !this.sides[only])) only = null;
+    if (on === this.editing && (!on || only === this.only)) return;
     this.editing = on;
+    this.pointerUp();
+    this.hot = this.chosen = null;
+    this.drawing = false;
     if (on) {
       this.opened = true;
-      this.confirmed = false;
-    } else {
-      this.drawing = false;
-      this.pointerUp();
-      this.hot = this.chosen = null;
+      this.shown = true;
+      this.only = only;
+      this.touched = only;
+      this.sides.forEach((side, index) => {
+        if (this.changing(index)) side.confirmed = false;
+      });
     }
     this.onChange();
   }
 
-  /** The user is happy with the canals as they stand: from now they are measured against implants. */
+  /** The user is happy with the canals being changed as they stand: from now they are measured against implants. */
   confirm(): void {
-    if (!this.sides.some((s) => s.state !== 'none')) return;
-    this.confirmed = true;
+    this.sides.forEach((side, index) => {
+      if (this.changing(index) && side.state !== 'none') side.confirmed = true;
+    });
     this.drawing = false;
     this.onChange();
   }
@@ -544,7 +578,7 @@ export class Nerve {
   /** Forgets the user's changes, on the side last touched or (before any was) on both: back to what the viewer proposes. */
   clear(): void {
     this.sides.forEach((side, index) => {
-      if (this.touched !== null && index !== this.touched) return;
+      if (!this.changing(index) || (this.touched !== null && index !== this.touched)) return;
       if (!side.anchors.length && !side.drawn) return;
       this.remember(index);
       side.anchors = [];
@@ -552,7 +586,6 @@ export class Nerve {
       this.retrace(index);
     });
     this.drawing = false;
-    this.confirmed = false;
     this.chosen = null;
     this.onChange();
   }
@@ -563,8 +596,9 @@ export class Nerve {
    */
   redraw(): void {
     if (!this.editing) return;
-    const missing = this.sides.map((s, i) => (s.state === 'none' && !s.drawn ? i : -1)).filter((i) => i >= 0);
-    const which = this.touched !== null ? [this.touched] : missing.length ? missing : this.sides.map((_, i) => i);
+    const mine = this.sides.map((_, i) => i).filter((i) => this.changing(i));
+    const missing = mine.filter((i) => this.sides[i].state === 'none' && !this.sides[i].drawn);
+    const which = this.touched !== null && this.changing(this.touched) ? [this.touched] : missing.length ? missing : mine;
     for (const index of which) {
       const side = this.sides[index];
       if (!side.line) continue;
@@ -767,8 +801,9 @@ export class Nerve {
     ctx.clip();
     const ring = CANAL_MM * see.perMm;
     const sp = this.volume.spacing;
-    const color = this.confirmed ? NERVE_SET_COLOR : NERVE_COLOR;
     for (const side of this.sides) {
+      const id = this.sides.indexOf(side);
+      const color = side.confirmed ? NERVE_SET_COLOR : NERVE_COLOR;
       const pts = side.points;
       const kind = side.kind;
       if (pts && kind && side.state !== 'none') {
@@ -779,7 +814,7 @@ export class Nerve {
         for (let s = 0; s < side.ns; s++) {
           const now = see.at(pts, 3 * s);
           if (before && kind[s] !== 255 && kind[s - 1] !== 255) {
-            const path = paths[this.confirmed ? 1 : Math.min(kind[s], kind[s - 1])];
+            const path = paths[side.confirmed ? 1 : Math.min(kind[s], kind[s - 1])];
             if (before[2] * now[2] <= 0 && before[2] !== now[2]) {
               // The canal passes through the plane here: a ring its own size.
               const f = before[2] / (before[2] - now[2]);
@@ -797,7 +832,7 @@ export class Nerve {
           before = now;
         }
         for (const [path, alpha] of [[paths[1], 1], [paths[0], 0.6]] as [Path2D, number][]) {
-          ctx.setLineDash(this.confirmed ? [] : [5, 4]);
+          ctx.setLineDash(side.confirmed ? [] : [5, 4]);
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
           ctx.lineWidth = 4;
@@ -809,8 +844,7 @@ export class Nerve {
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
-      if (this.editing) {
-        const id = this.sides.indexOf(side);
+      if (this.changing(id)) {
         const hot = this.hot && this.hot.side === id ? this.hot : null;
         for (const h of this.handles(side)) {
           const p = see.at(h.voxel, 0);
@@ -871,6 +905,7 @@ export class Nerve {
     const see = this.seen(view);
     const near = Math.max(9, reach);
     for (let index = 0; index < this.sides.length; index++) {
+      if (!this.changing(index)) continue;
       for (const h of this.handles(this.sides[index])) {
         const p = see.at(h.voxel, 0);
         if (Math.abs(p[2]) > 1.5) continue;
@@ -882,7 +917,7 @@ export class Nerve {
     for (let index = 0; index < this.sides.length; index++) {
       const side = this.sides[index];
       const pts = side.points;
-      if (!pts || side.state === 'none') continue;
+      if (!pts || side.state === 'none' || !this.changing(index)) continue;
       let before = see.at(pts, 3 * side.first);
       for (let s = side.first + 1; s <= side.last; s++) {
         const now = see.at(pts, 3 * s);
@@ -913,7 +948,8 @@ export class Nerve {
 
   /** With the Nerve tool, the pointer over a slice or cross-section with no button down: the cursor that says what a press would do. */
   hover(view: PaneView, x: number, y: number, reach: number): string | null {
-    if (!this.volume || !this.shown || !this.editing || this.held) return null;
+    // Of the views this is used in, only the cross-sections (which belong to the panoramic view) take changes.
+    if (!this.volume || !this.shown || !this.editing || this.held || !view.frame.key.startsWith('section:')) return null;
     const found = this.under(view, x, y, reach);
     if (this.look(found?.side ?? -1, found?.h ?? null)) this.onChange();
     return !this.hot ? (this.drawing ? 'crosshair' : null) : this.hot.anchor === -1 ? 'copy' : 'grab';
@@ -921,7 +957,7 @@ export class Nerve {
 
   /** With the Nerve tool, on a slice or a cross-section: picks up a handle, or the canal's ring where the view cuts it; while a canal is being drawn, puts a point where the click fell. */
   pointerDown(view: PaneView, x: number, y: number, reach: number): 'drag' | null {
-    if (!this.volume || !this.shown || !this.editing) return null;
+    if (!this.volume || !this.shown || !this.editing || !view.frame.key.startsWith('section:')) return null;
     const found = this.under(view, x, y, reach);
     if (found) {
       this.take(found.side, found.h, false);
@@ -935,7 +971,7 @@ export class Nerve {
   private put(voxel: Vec3, free: boolean): boolean {
     for (let index = 0; index < this.sides.length; index++) {
       const side = this.sides[index];
-      if (!side.line || (side.state !== 'none' && !side.drawn)) continue;
+      if (!side.line || !this.changing(index) || (side.state !== 'none' && !side.drawn)) continue;
       const found = this.find(side, voxel);
       if (!found) continue;
       this.remember(index);
@@ -981,7 +1017,7 @@ export class Nerve {
   /** On the panoramic: the pointer is over a handle (its place in that line's list), the canal at a step, or neither (id -1). The cursor that says what a press would do. */
   hoverPano(id: number, handle: number, step: number): string | null {
     if (!this.editing || !this.shown || this.held) return null;
-    const side = this.sides[id];
+    const side = this.changing(id) ? this.sides[id] : undefined;
     const h = !side ? null : handle >= 0 ? (this.handles(side)[handle] ?? null) : step >= 0 && side.state !== 'none' ? { s: step, anchor: -1, kind: 0 } : null;
     if (this.look(id, h)) this.onChange();
     return !this.hot ? (this.drawing ? 'crosshair' : null) : this.hot.anchor === -1 ? 'copy' : 'grab';
@@ -994,7 +1030,7 @@ export class Nerve {
    */
   pressPano(id: number, handle: number, step: number, voxel: Vec3): boolean {
     if (!this.editing || !this.shown) return false;
-    const side = this.sides[id];
+    const side = this.changing(id) ? this.sides[id] : undefined;
     if (side && handle >= 0) {
       const h = this.handles(side)[handle];
       if (!h) return false;
@@ -1008,7 +1044,7 @@ export class Nerve {
   /** On the panoramic: the handle under a right-click is removed, if it is a point of the user's. */
   removePano(id: number, handle: number): boolean {
     const side = this.sides[id];
-    const h = side && this.editing ? this.handles(side)[handle] : null;
+    const h = side && this.changing(id) ? this.handles(side)[handle] : null;
     return !!h && h.anchor >= 0 && this.drop(id, h.anchor);
   }
 
@@ -1026,13 +1062,13 @@ export class Nerve {
    * gives the implant's outer radius (mm) at a distance (mm) from its top. Places are in mm of the scan.
    */
   forImplant(top: Vec3, dir: Vec3, length: number, radius: (t: number) => number): NerveGap | null {
-    if (!this.volume || !this.confirmed) return null;
+    if (!this.volume || !this.shown) return null;
     const sp = this.volume.spacing;
     let best: NerveGap | null = null;
     for (const side of this.sides) {
       const pts = side.points;
       const kind = side.kind;
-      if (!pts || !kind || side.state === 'none') continue;
+      if (!pts || !kind || side.state === 'none' || !side.confirmed) continue;
       const hop = 1;
       let px = pts[0] * sp[0];
       let py = pts[1] * sp[1];

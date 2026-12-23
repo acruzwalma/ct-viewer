@@ -8,6 +8,7 @@ import { contentBounds, type Volume } from './volume';
 import { autoWindow, buildPresets, type Preset } from './viewer/presets';
 import type { MeasureSummary } from './viewer/measure';
 import { Viewer, type Context, type Layout, type Tool, type ViewMode } from './viewer/viewer';
+import type { NerveStatus } from './viewer/nerve';
 
 declare const __BUILT__: string;
 
@@ -76,11 +77,10 @@ function remember(key: string, value: string): void {
   }
 }
 
-type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent' | 'sinus' | 'nerves';
+type SwitchId = 'lines' | 'smooth' | 'invert' | 'link' | 'privacy' | 'tips' | 'recent' | 'sinus';
 const SWITCH_KEYS: Record<SwitchId, string> = {
   lines: 'ctv.lines',
   sinus: 'ctv.sinusOutline',
-  nerves: 'ctv.nerves',
   smooth: 'ctv.smooth',
   invert: 'ctv.invert',
   link: 'ctv.linkZoom',
@@ -88,7 +88,7 @@ const SWITCH_KEYS: Record<SwitchId, string> = {
   tips: 'ctv.tips',
   recent: 'ctv.rememberScan',
 };
-const switches: Record<SwitchId, boolean> = { sinus: false, nerves: true, lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
+const switches: Record<SwitchId, boolean> = { sinus: false, lines: true, smooth: true, invert: false, link: true, privacy: false, tips: true, recent: false };
 for (const id of Object.keys(switches) as SwitchId[]) {
   const saved = recall(SWITCH_KEYS[id]);
   // Invert is a momentary look, not a preference, so it always starts off.
@@ -98,8 +98,11 @@ for (const id of Object.keys(switches) as SwitchId[]) {
 // ---- viewer -----------------------------------------------------------------------------
 
 let viewer: Viewer | null = null;
-/** Whether a missing nerve canal is being drawn, as the viewer last said. */
+/** Whether a missing nerve canal is being drawn, and how the canals stand, as the viewer last said. */
 let nerveDrawing = false;
+let nerve: NerveStatus | null = null;
+const nerveButton = document.querySelector<HTMLButtonElement>('.rail-btn[data-tool="nerve"]')!;
+const nerveMenu = $('nerve-menu');
 
 try {
   viewer = new Viewer(stage, {
@@ -109,25 +112,38 @@ try {
       markPresets();
     },
     onNerve(status) {
+      nerve = status;
       const text = $('nerve-text');
+      const one = status.sides.filter((x) => x.editing);
+      const which = one.length === 1 && status.sides.length > 1 ? `${one[0].name[0].toUpperCase()}${one[0].name.slice(1)} canal: ` : '';
       const side = status.side ? ` ${status.side} side` : '';
       text.textContent = status.busy
         ? 'Looking for the nerve canals…'
         : status.drawing
-          ? 'Click along the canal on the panoramic, from the mental foramen to the lingula; then set its depth in the cross-sections.'
-          : status.canals
-            ? `${status.missing ? 'One canal found. ' : ''}Drag a point, or the canal where there is none (the cursor shows a +), until it lies right. Then Confirm.`
-            : 'No canal was found in this scan.';
+          ? `${which}Click along the canal on the panoramic, from the mental foramen to the lingula; then set its depth in the cross-sections.`
+          : one.some((x) => x.has)
+            ? `${which}${!which && status.missing ? 'One canal found. ' : ''}Drag a point, or the canal where there is none (the cursor shows a +), until it lies right. Then Confirm.`
+            : 'No canal was found here.';
       const draw = $('nerve-draw') as HTMLButtonElement;
       draw.hidden = status.busy;
-      draw.textContent = status.drawing ? 'Stop drawing' : status.missing && !status.side ? 'Draw canal' : `Redraw${side}`;
+      draw.textContent = status.drawing ? 'Stop drawing' : one.length && !one.some((x) => x.has) ? 'Draw canal' : `Redraw${side}`;
       draw.title = status.drawing ? 'Stop putting points down with each click on the panoramic' : 'Clear this canal and put it down yourself: click along it on the panoramic, from the mental foramen to the lingula';
       draw.setAttribute('aria-pressed', String(status.drawing));
       const clear = $('nerve-clear') as HTMLButtonElement;
       clear.hidden = !status.changed;
       clear.textContent = `Back to proposal${status.side ? `: ${status.side}` : ''}`;
-      ($('nerve-confirm') as HTMLButtonElement).hidden = status.busy || !status.canals;
+      ($('nerve-confirm') as HTMLButtonElement).hidden = status.busy || !one.some((x) => x.has);
       nerveDrawing = status.drawing;
+      // Once opened, the Nerve button is a menu: canals on or off, and each one to be changed on its own.
+      nerveButton.classList.toggle('has-menu', status.opened);
+      $('nerve-show').setAttribute('aria-checked', String(status.shown));
+      for (const name of ['right', 'left']) {
+        const item = $(`nerve-edit-${name}`) as HTMLButtonElement;
+        const at = status.sides.find((x) => x.name === name);
+        item.hidden = !at;
+        if (at) item.querySelector('span')!.textContent = `${at.has ? 'Edit' : 'Draw'} ${name} canal${at.editing ? '  (now)' : at.has && !at.confirmed ? '  (not confirmed)' : ''}`;
+      }
+      if (!status.opened) nerveMenu.hidden = true;
     },
     onSinus(found) {
       // The Sinus button says what was found, so a scan with no sinus in it is not a silent blank.
@@ -174,7 +190,6 @@ try {
   viewer.setSmooth(switches.smooth);
   viewer.setLinkZoom(switches.link);
   viewer.setSinusShown(switches.sinus);
-  viewer.setNerveShown(switches.nerves);
 } catch (e) {
   notify(e instanceof Error ? e.message : String(e), 'error');
 }
@@ -687,7 +702,6 @@ function setSwitch(id: SwitchId, on: boolean): void {
   if (id === 'lines') viewer?.setCrosshairVisible(on);
   else if (id === 'smooth') viewer?.setSmooth(on);
   else if (id === 'sinus') viewer?.setSinusShown(on);
-  else if (id === 'nerves') viewer?.setNerveShown(on);
   else if (id === 'invert') viewer?.setInvert(on);
   else if (id === 'link') viewer?.setLinkZoom(on);
   else if (id === 'tips') showTip();
@@ -707,7 +721,36 @@ function setLayout(layout: Layout): void {
 }
 
 for (const b of layoutButtons) b.addEventListener('click', () => setLayout(b.dataset.layout as Layout));
+/**
+ * Takes up the Nerve tool, for both canals or for the patient's right or left one, going to the
+ * panoramic view first: that is the only view the canals are changed in.
+ */
+async function startNerve(side: string | null): Promise<void> {
+  nerveMenu.hidden = true;
+  if (!viewer || !volume) return;
+  if (viewer.viewMode() !== 'pano') await setView('pano');
+  if (viewer.viewMode() !== 'pano') return;
+  viewer.startNerve(side);
+  // A side with no canal found is there to be drawn.
+  if (side && nerve && nerve.sides.some((x) => x.name === side && !x.has)) viewer.drawNerve(true);
+}
+
 for (const b of toolButtons) {
+  if (b === nerveButton) {
+    // The first click opens the tool on both canals; after that the button is a menu.
+    b.addEventListener('click', (e) => {
+      if (!nerve?.opened) void startNerve(null);
+      else {
+        nerveMenu.hidden = !nerveMenu.hidden;
+        // Beside the button, to its right.
+        const at = b.getBoundingClientRect();
+        nerveMenu.style.left = `${Math.round(at.right + 8)}px`;
+        nerveMenu.style.top = `${Math.round(at.top)}px`;
+      }
+      if (e.detail > 0) b.blur();
+    });
+    continue;
+  }
   b.addEventListener('click', (e) => {
     viewer?.setTool(b.dataset.tool as Tool);
     // After a mouse click, drop focus so a later keyboard shortcut does not leave a focus ring on
@@ -991,5 +1034,15 @@ window.addEventListener('drop', (e) => {
 };
 
 $('nerve-confirm').addEventListener('click', () => viewer?.confirmNerves());
+$('nerve-show').addEventListener('click', () => {
+  viewer?.setNerveShown(!(nerve?.shown ?? true));
+  nerveMenu.hidden = true;
+});
+$('nerve-edit-right').addEventListener('click', () => void startNerve('right'));
+$('nerve-edit-left').addEventListener('click', () => void startNerve('left'));
+// A press anywhere else closes the Nerve menu.
+window.addEventListener('pointerdown', (e) => {
+  if (!nerveMenu.hidden && !(e.target as HTMLElement).closest?.('.rail-wrap')) nerveMenu.hidden = true;
+});
 $('nerve-draw').addEventListener('click', () => viewer?.drawNerve(!nerveDrawing));
 $('nerve-clear').addEventListener('click', () => viewer?.clearNerves());

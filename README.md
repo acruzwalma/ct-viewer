@@ -98,12 +98,17 @@ device and never uploaded. Not a medical device; not for diagnostic use.
   clicks along it on the panoramic, from the mental foramen to the lingula (the line then follows
   those points alone), which is the quick way where a lesion has thrown the proposal off; “Back
   to proposal” gives that side its proposal back.
-  Confirm, one button for both sides, makes the canals the user's: green,
+  Confirm makes the canals being changed the user's: green,
   solid, locked, and measured. Only then does an implant near one say “nerve 2.4 mm” in the list
   (red under 2 mm, or how far it is into the canal), with a line from the selected implant to the
-  canal where a view holds both ends. Clicking Nerve again makes them amber and changeable once
-  more, and unmeasured until confirmed again; leaving the tool without confirming leaves them
-  amber and locked. “Nerve canals” in the View menu hides or shows them without changing them.
+  canal where a view holds both ends. The first click on Nerve opens both canals like this (going
+  to the panoramic view if another is showing); after that the button opens a small menu: the
+  canals on or off (off, they are neither drawn nor measured against), and “Edit right canal” or
+  “Edit left canal”, which makes that one amber and changeable again while the other stays
+  green and measured. The canals are changed only in the panoramic view, on the panoramic itself
+  and in its cross-sections: in the slice views and the 3D view they are shown but cannot be
+  moved, and switching to one of those while changing a canal puts the tool down, the changes
+  kept and that canal left amber, unmeasured, until it is confirmed.
 - Cut: click the two ends of something, on any view or on the 3D model, to get the true distance
   between them and a slice through both, in which angled structures such as zygomatic implants
   appear straight. The cut is shown large with the three slice views beside it. The wheel or a
@@ -138,7 +143,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
   in the background after loading, so switching is immediate.
-- Browse, Distance, Implant, Nerve and the Sinus switch are always on the tool rail; the rest sit under More tools. A tip line says
+- Browse, Distance, Implant, Nerve (a tool the first time, then a menu) and the Sinus switch are always on the tool rail; the rest sit under More tools. A tip line says
   what the current tool does, and a tool that does not apply to a view says so there.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
