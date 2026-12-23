@@ -9,7 +9,7 @@ import { buildPanorama, type Panorama, type SlabPreset } from '../pano';
 import { CutPane, cutLength, isPoints, pointsCutAxes, uprightPlane, type CutDef, type LineCut, type PointsCut } from './cutPane';
 import { Sinus } from './sinus';
 import { unitToValue } from './volume3d';
-import { alongLine, boneMarkAt, boneText, drawBone, measureBone, standOf, type BoneHeight } from './bone';
+import { alongLine, boneMarkAt, boneText, drawBone, measureBone, standOf, type BoneHeight, type BoneLevels } from './bone';
 import { Nerve, type NerveGap, type NerveStatus } from './nerve';
 import { hurry } from '../pace';
 import { ABUTMENT_ANGLES, abutmentRings, crestAt, DIAMETERS, Implants, LENGTHS, LONG_LENGTHS, stationsOf, tipOf, type Implant } from './implants';
@@ -1020,16 +1020,51 @@ export class Viewer {
     const kept = this.boneKept.get(im.id);
     if (kept && kept.key === key) return kept.height;
     const sp = this.vol.spacing;
-    const height = measureBone(this.vol, unitToValue(this.vol3d.levels.bone), im, this.nerve.confirmedLines(), (p) => this.sinus.inside([p[0] / sp[0], p[1] / sp[1], p[2] / sp[2]]));
+    const height = measureBone(this.vol, this.boneLevels()!, im, this.nerve.confirmedLines(), (p) => this.sinus.inside([p[0] / sp[0], p[1] / sp[1], p[2] / sp[2]]));
     this.boneKept.set(im.id, { key, height });
     return height;
   }
 
+  /** The scan's levels for telling bone on a line: found once for each scan, from its reduced copy. */
+  private boneLevelsOf: { of: Volume3D; levels: BoneLevels } | null = null;
+  private boneLevels(): BoneLevels | null {
+    const c = this.vol3d;
+    if (!c) return null;
+    if (this.boneLevelsOf?.of !== c) {
+      // The middle of the soft tissue: the middle value of what lies between the air/tissue and tissue/bone levels.
+      const lo = Math.round(c.levels.skin * 255);
+      const hi = Math.round(c.levels.bone * 255);
+      const hist = new Float64Array(256);
+      for (let q = 0; q < c.data.length; q += 7) hist[c.data[q]]++;
+      let all = 0;
+      for (let b = lo; b < hi; b++) all += hist[b];
+      let sum = 0;
+      let middle = lo;
+      for (let b = lo; b < hi; b++) {
+        sum += hist[b];
+        if (sum >= all / 2) {
+          middle = b;
+          break;
+        }
+      }
+      this.boneLevelsOf = { of: c, levels: { skin: unitToValue(c.levels.skin), soft: unitToValue(middle / 255), bone: unitToValue(c.levels.bone) } };
+    }
+    return this.boneLevelsOf.levels;
+  }
+
+  /** Where the crest is found on a line (a top and a direction, mm of the scan), as a distance from the top: for checking the finder against known cases. */
+  crestOn(top: Vec3, dir: Vec3): { t: number; fromTop: boolean; check: boolean } | null {
+    const levels = this.boneLevels();
+    if (!this.vol || !levels) return null;
+    const h = measureBone(this.vol, levels, { top, dir }, [], () => true);
+    return h ? { t: h.crest, fromTop: h.fromTop, check: h.check } : null;
+  }
+
   /** What the list says of an implant's bone height; nothing while bone heights are switched off. */
-  private boneListed(im: Implant): { text: string; edited: boolean; editing: boolean; found: boolean } | undefined {
+  private boneListed(im: Implant): { text: string; edited: boolean; editing: boolean; found: boolean; check: boolean } | undefined {
     if (!this.boneOn && this.boneEdit !== im.id) return undefined;
     const h = this.boneOf(im);
-    return { text: h ? boneText(h) : 'none: no confirmed nerve canal or sinus on its line', edited: !!h?.edited, editing: this.boneEdit === im.id, found: !!h };
+    return { text: h ? boneText(h) : 'none: no bone, confirmed nerve canal or sinus on its line', edited: !!h?.edited, editing: this.boneEdit === im.id, found: !!h, check: !!h?.check && !h.edited };
   }
 
   private drawBone(ctx: CanvasRenderingContext2D, view: PaneView): void {

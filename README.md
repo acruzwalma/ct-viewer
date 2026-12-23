@@ -222,18 +222,33 @@ npm run dev
   implant, which holds the whole line, with a knobbed mark at each end to slide along it; Reset
   goes back to what the viewer measures, Done closes it (both are also on a bar over the views).
   The user's marks stand until the implant is moved or turned. How it is measured: the crest is
-  where the line goes from soft tissue or air into bone within 6 mm of the implant's top (the
-  nearest such place to the top); with none there and the top in soft tissue, the first bone
-  further along; with none and the top in bone or a tooth, the top itself, and the line then
-  reads “implant top to …”. Bone is what is brighter than this scan's bone level for 0.8 mm in
-  a row, so bone that has not mineralised (a healing socket) does not count, and a very thin
-  plate may not. The canal's top is taken where the line comes nearest a canal's middle, less
-  the canal's half width (1.5 mm), and only for a canal that has been confirmed and that the
-  line passes within 8 mm of; the sinus floor is where the line reaches the sinus the viewer
-  found, set back to the last bone before it. With neither on the line (the front of either
-  jaw, or canals not yet confirmed) there is no number. Checked by eye on 19 test implants at
-  toothless sites of eight public scans, in two views each, not against measurements by a
-  clinician.
+  where the line goes from soft tissue into bone at or a little above the implant's top (an
+  implant is set with its top on the crest or 1 to 2 mm under it, so the way into bone nearest
+  1 mm above the top is taken, from 5 mm above the top to 3 mm under it). What counts as bone is
+  judged on the line itself: half way between the scan's soft tissue and the brightest bone on
+  the line near the top, for half a millimetre in a row. With no such place and the top in soft
+  tissue, the first bone within 14 mm along the line is taken; with the top in bone or a tooth,
+  the top itself, and the line then reads “implant top to …”. A crest that is not where the
+  implant's top says it should be (over 3.5 mm above the top or over 1 mm under it), or that
+  was not found near the top, is marked “check the crest”, in amber. The canal's top is taken
+  where the line comes nearest a canal's middle, less the canal's half width (1.5 mm), and only
+  for a canal that has been confirmed and that the line passes within 8 mm of; the sinus floor
+  is where the line reaches the sinus the viewer found, set back to the last bone before it.
+  With neither on the line (the front of either jaw, or canals not yet confirmed) there is no
+  number. The crest was scored against the jaws clinicians outlined on ToothFairy2 scans the
+  viewer was never tuned on for anything else: 607 toothless ridge sites over the canal in 89
+  scans, with the implant's top stood on the true crest and 1 and 2 mm under it. A crest is
+  given at 92 in 100; of those 94 in 100 are within 1 mm, 96 within 2 mm, and 2 more than 3 mm
+  off (on the 45 scans kept back from choosing the settings: 93, 94, 98 and 1.6). The first
+  version, which used one bone level for the whole scan, gave 86, 89, 92 and 6: that level is
+  far too high for some machines' scans, where it found no bone at all. “Check the crest”
+  comes up on 57 of the 80 crests more than 1.5 mm off and on 9 of the 1573 within 1 mm. Two
+  other checks were tried and left out: taking only bone that the jaw separation calls lower
+  jaw changed nothing (and that separation is missing or wrong on the lower jaw at about a
+  fifth of these sites), and marking crests more than 1.5 mm from the separation's own edge
+  caught 3 more misses for 52 more false marks. Not scored: the upper jaw beyond 33 sites in 7
+  scans (86 in 100 within 1 mm), the canal's top and the sinus floor, and implants set far
+  from the crest. Healing sockets read low: bone that has not mineralised is not seen.
 - Print, on the panoramic, opens a small menu of what the page is to show, and a Print button:
   “Implants and labels” (on when implants are placed), “Nerve canals” (off; offered once the
   Nerve tool has been opened, and drawn as they stand, green where confirmed and amber where

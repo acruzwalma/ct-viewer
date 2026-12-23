@@ -2,12 +2,21 @@
 // (lower jaw) or to the floor of the sinus (upper jaw), measured along the implant's own middle
 // line, which is the way the drill goes.
 //
-// - The crest is where that line goes from soft tissue or air into bone, looked for within 6 mm
-//   of the implant's top; where several such places lie on it, the one nearest the top. With
-//   none there: if the top stands in soft tissue, the first bone further along the line; if it
-//   stands in bone or a tooth, the top itself, and the list says so. Bone is what is brighter
-//   than the level that parts bone from soft tissue in this scan (the one the 3D view uses), for
-//   0.8 mm in a row; bone that has not mineralised to that does not count.
+// - The crest is where that line goes from soft tissue into bone, at or a little above the
+//   implant's top: an implant is set with its top on the crest or 1 to 2 mm under it, so the
+//   way into bone nearest to 1 mm above the top is taken, looked for from 5 mm above the top to
+//   3 mm under it. What counts as bone is judged on the line itself: half way between this
+//   scan's soft tissue and the brightest bone on the line near the top (never above four fifths
+//   of the way to the scan's own bone level), for half a millimetre in a row. One level for the
+//   whole scan was tried first and is wrong for whole scans from some machines. With no such
+//   place: if the top stands in soft tissue, the first bone within 14 mm along the line; if it
+//   stands in bone or a tooth, the top itself, and the list says so.
+//   The crest is marked "check" when it is not where an implant's top says it should be (more
+//   than 3.5 mm above the top, or more than 1 mm under it), or was not found near the top.
+//   Scored against the mandibles clinicians outlined on held-back ToothFairy2 scans (607
+//   toothless ridge sites over the canal in 89 scans, the implant's top on the crest or 1 to
+//   2 mm under): a crest is given at 92 in 100 sites; of those, 94 in 100 are within 1 mm and 2
+//   in 100 more than 3 mm off (the one-level finder: 86, then 89 and 6). See tools/bone-check.
 // - The canal's top is taken at the place on the line that comes nearest the canal's middle,
 //   less the canal's half width; only a canal the user has confirmed counts, and only one the
 //   line passes within 8 mm of.
@@ -35,6 +44,8 @@ export interface BoneHeight {
   mm: number;
   /** No crest was found near the implant's top, and the top itself stands in for it. */
   fromTop: boolean;
+  /** The crest is not where the implant's top says it should be, or was not found near it: worth a look. */
+  check: boolean;
   edited: boolean;
 }
 
@@ -47,9 +58,24 @@ export interface BoneSite {
 
 export const BONE_COLOR = '#ffffff';
 const STEP = 0.1;
-/** How far either side of the implant's top the crest is looked for (mm), and how much bone in a row makes a crest. */
-const CREST_REACH = 6;
-const CREST_RUN = 0.8;
+/** The crest is looked for from this far above the implant's top to this far under it (mm), nearest to where it is expected; this much bone in a row makes a way into bone. */
+const CREST_ABOVE = 5;
+const CREST_UNDER = 3;
+const CREST_EXPECTED = -1;
+const CREST_RUN = 0.5;
+/** Where a crest may lie, from the implant's top, without being marked for a look (mm). */
+const CREST_PLAUSIBLE: [number, number] = [-3.5, 1];
+/** With the top in soft tissue and no bone near it, how far along the line the first bone may be and still be taken for the crest (mm). */
+const CREST_AHEAD = 14;
+/** The line is read from this far above the implant's top (mm). */
+const LINE_FROM = -14;
+
+/** The scan's levels, as scan values: what parts air from tissue, the middle of its soft tissue, and what parts soft tissue from bone. */
+export interface BoneLevels {
+  skin: number;
+  soft: number;
+  bone: number;
+}
 /** How far past the crest the canal or the sinus is looked for (mm), and how near the line must pass a canal's middle. */
 const AHEAD = 45;
 const BESIDE = 8;
@@ -83,12 +109,11 @@ function valueAt(vol: Volume, x: number, y: number, z: number): number {
 }
 
 /**
- * Measures the bone for an implant. `boneLevel` is the scan value that parts bone from soft
- * tissue; `canals` are the confirmed canals' middle lines, each a flat list of places in mm;
+ * Measures the bone for an implant. `levels` are the scan's own levels; `canals` are the confirmed canals' middle lines, each a flat list of places in mm;
  * `inSinus` says whether a place (mm) is in a sinus. Null when the line meets neither a canal nor
  * a sinus, or no bone at all.
  */
-export function measureBone(vol: Volume, boneLevel: number, site: BoneSite, canals: Float32Array[], inSinus: (p: Vec3) => boolean): BoneHeight | null {
+export function measureBone(vol: Volume, levels: BoneLevels, site: BoneSite, canals: Float32Array[], inSinus: (p: Vec3) => boolean): BoneHeight | null {
   const { top, dir } = site;
   // Two directions square to the line: the scan is read at its middle and at four places half a millimetre round it.
   const other: Vec3 = Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
@@ -109,55 +134,11 @@ export function measureBone(vol: Volume, boneLevel: number, site: BoneSite, cana
 
   const mine = site.bone && site.bone.at === standOf(site) ? site.bone : undefined;
 
-  // The crest: of the places where the line goes into bone, the one nearest the implant's top.
-  let crest = 0;
-  let fromTop = true;
-  if (mine?.crest !== undefined) {
-    crest = mine.crest;
-    fromTop = false;
-  } else {
-    let open = false;
-    let start = 0;
-    let run = 0;
-    let best = Infinity;
-    for (let t = -CREST_REACH - 4; t <= CREST_REACH + CREST_RUN; t += STEP) {
-      if (value(t) < boneLevel) {
-        open = true;
-        run = 0;
-        continue;
-      }
-      if (!open) continue;
-      if (run === 0) start = t;
-      run += STEP;
-      if (run >= CREST_RUN) {
-        if (Math.abs(start) <= CREST_REACH && Math.abs(start) < Math.abs(best)) best = start;
-        open = false;
-        run = 0;
-      }
-    }
-    if (best !== Infinity) {
-      crest = best;
-      fromTop = false;
-    } else if (value(0) < boneLevel) {
-      // The top stands in soft tissue or air with no bone near it: the crest is the first bone
-      // further along the line, however far; and with none, there is nothing to measure.
-      let found: number | null = null;
-      run = 0;
-      for (let t = 0; t <= AHEAD && found === null; t += STEP) {
-        if (value(t) < boneLevel) {
-          run = 0;
-          continue;
-        }
-        if (run === 0) start = t;
-        run += STEP;
-        if (run >= CREST_RUN) found = start;
-      }
-      if (found === null) return null;
-      crest = found;
-      fromTop = false;
-    }
-    // (Otherwise the top is in bone or a tooth with no way into it near by: the top stands in for the crest.)
-  }
+  const found = mine?.crest !== undefined ? null : findCrest(value, levels);
+  if (mine?.crest === undefined && !found) return null;
+  const crest = mine?.crest ?? found!.t;
+  const fromTop = found?.fromTop ?? false;
+  const boneLevel = found?.level ?? levels.skin + 0.8 * (levels.bone - levels.skin);
 
   // The canal: where the line, from the crest on, comes nearest a confirmed canal's middle.
   let nerve: number | null = null;
@@ -206,13 +187,71 @@ export function measureBone(vol: Volume, boneLevel: number, site: BoneSite, cana
   let limit = (nerve ?? sinus)!;
   if (mine?.limit !== undefined) limit = mine.limit;
   if (limit < crest) limit = crest;
-  return { to, crest, limit, mm: limit - crest, fromTop, edited: mine?.crest !== undefined || mine?.limit !== undefined };
+  return { to, crest, limit, mm: limit - crest, fromTop, check: found?.check ?? false, edited: mine?.crest !== undefined || mine?.limit !== undefined };
+}
+
+/**
+ * Finds the crest on an implant's line. `value` reads the scan at a distance (mm) from the
+ * implant's top along the line. Returns that distance, whether the top itself stands in, whether
+ * it is worth a look, and the level bone was judged by; null when there is no bone to find.
+ */
+export function findCrest(value: (t: number) => number, levels: BoneLevels): { t: number; fromTop: boolean; check: boolean; level: number } | null {
+  const n = Math.round((AHEAD - LINE_FROM) / STEP) + 1;
+  const v = new Float32Array(n);
+  for (let q = 0; q < n; q++) v[q] = value(LINE_FROM + q * STEP);
+  const at = (t: number) => Math.round((t - LINE_FROM) / STEP);
+  // The ways into bone at a level: from below it to at or above it for CREST_RUN in a row.
+  const ways = (level: number): number[] => {
+    const out: number[] = [];
+    let open = false;
+    let run = 0;
+    let start = 0;
+    for (let q = 0; q < n; q++) {
+      if (v[q] < level) {
+        open = true;
+        run = 0;
+        continue;
+      }
+      if (!open) continue;
+      if (run === 0) start = q;
+      run++;
+      if (run * STEP >= CREST_RUN - 1e-9) {
+        out.push(LINE_FROM + start * STEP);
+        open = false;
+        run = 0;
+      }
+    }
+    return out;
+  };
+  // The brightest bone on the line near the top (evened over 0.3 mm), against the scan's soft tissue.
+  let peak = -Infinity;
+  for (let q = at(-4); q < at(5); q++) peak = Math.max(peak, (v[q - 1] + v[q] + v[q + 1]) / 3);
+  const contrast = peak - levels.soft;
+  const whole = levels.skin + 0.8 * (levels.bone - levels.skin);
+  let level = whole;
+  if (contrast >= 0.5 * (levels.soft - levels.skin)) {
+    level = Math.min(whole, levels.soft + 0.5 * contrast);
+    let best: number | null = null;
+    for (const t of ways(level)) {
+      if (t < -CREST_ABOVE || t > CREST_UNDER) continue;
+      if (best === null || Math.abs(t - CREST_EXPECTED) < Math.abs(best - CREST_EXPECTED)) best = t;
+    }
+    if (best !== null) return { t: best, fromTop: false, check: best < CREST_PLAUSIBLE[0] || best > CREST_PLAUSIBLE[1], level };
+  }
+  if (v[at(0)] < level) {
+    // The top stands in soft tissue or air with no bone near it: the first bone further along,
+    // within CREST_AHEAD (further than that it is the far side of the jaw, not a crest).
+    const later = ways(level).find((t) => t > 0 && t <= CREST_AHEAD);
+    return later === undefined ? null : { t: later, fromTop: false, check: true, level };
+  }
+  // The top is in bone or a tooth with no way into it near by: the top stands in for the crest.
+  return { t: 0, fromTop: true, check: true, level };
 }
 
 /** What the list says of it. */
 export function boneText(h: BoneHeight): string {
   const what = h.to === 'nerve' ? 'nerve canal' : 'sinus floor';
-  return `${h.fromTop ? 'implant top' : 'crest'} to ${what} ${h.mm.toFixed(1)} mm${h.edited ? ' (edited)' : ''}`;
+  return `${h.fromTop ? 'implant top' : 'crest'} to ${what} ${h.mm.toFixed(1)} mm${h.edited ? ' (edited)' : h.check ? ' (check the crest)' : ''}`;
 }
 
 // ---- on a view ------------------------------------------------------------------------------

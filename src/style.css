@@ -384,6 +384,10 @@ kbd {
   flex: 1;
 }
 
+.mark-bone > span.check {
+  color: #ffc078;
+}
+
 .mark-bone button {
   height: 22px;
   padding: 0 8px;

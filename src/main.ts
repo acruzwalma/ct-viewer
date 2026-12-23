@@ -618,6 +618,8 @@ function implantRow(m: MeasureSummary): HTMLElement {
     bone.className = 'mark-bone';
     const text = document.createElement('span');
     text.textContent = im.bone.text;
+    // (In amber when the crest is not where the implant's top says it should be: worth a look with Edit.)
+    if (im.bone.check) text.className = 'check';
     bone.append(text);
     if (im.bone.found) {
       if (im.bone.edited) bone.append(rowButton('Reset', 'mark-add', 'Back to what the viewer measures', () => viewer?.resetBone(im.id)));
