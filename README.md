@@ -214,6 +214,14 @@ npm run dev
 - Cross-sections stand upright and follow the curve the panoramic found; they do not tilt with a
   leaning tooth or ridge (the Cut tool does). Their spacing and thickness are fixed. A region's
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
+- Print, on the panoramic, lays out one landscape page: the whole panoramic across the page (drawn
+  again about 3000 pixels wide, at the brightness the view is set to, whatever part the view is
+  zoomed to), with R, L and a 20 mm bar; any implants on it as the view draws them, each with its
+  short label; and under it a box that lists each implant by that label with its size, its
+  abutment, and what the list says of the sinus and the nerve canal. The patient's name is left
+  off while “hide patient” is on. The browser's own Print (Ctrl+P) gives the same page while the
+  panoramic view is showing. Nerve canals, the sinus outline, measurements and the cross-section
+  marks are not printed. The page is not life-size: the bar gives its scale.
 - Measurements and implants are not saved; they are cleared when another scan is opened or the page closes. The viewer
   says so first: “Close this scan”, and opening another scan over one, bring up “Nothing is
   saved: this program does not save any data. Please take any screenshots you need before

@@ -24,6 +24,18 @@ import { buildVolume3D, VolumeRenderer, type Volume3D } from './volume3d';
 export type Tool = 'crosshair' | 'scroll' | 'window' | 'pan' | 'zoom' | 'cut' | 'implant' | 'nerve' | MeasureKind;
 export type Layout = 'focus' | 'row';
 
+/** An implant as the printed panoramic lists it. */
+export interface PrintedImplant {
+  /** The short label it carries on the picture. */
+  tag: string;
+  /** The user's own label for it; empty when it has only its number. */
+  name: string;
+  size: string;
+  abutment: string | null;
+  /** What it lies near (a sinus, a nerve canal), and whether too near. */
+  near: { text: string; near: boolean }[];
+}
+
 export interface ViewerEvents {
   onWindow(center: number, width: number): void;
   onTool(tool: Tool): void;
@@ -39,6 +51,8 @@ export interface ViewerEvents {
   onSinus(found: [boolean, boolean] | null): void;
   /** The limit the user set in the abutment angles window, to be remembered. */
   onAngleLimit(degrees: number): void;
+  /** Print was pressed on the panoramic. */
+  onPrint(): void;
 }
 
 export type ViewMode = 'slices' | 'pano' | 'three';
@@ -445,6 +459,7 @@ export class Viewer {
         return true;
       },
       rebuild: (slab) => void this.buildPano(slab).catch(() => this.panoPane.setBusy(false)),
+      print: () => this.events.onPrint(),
     });
     this.cutPane = new CutPane(this.grid, this.renderer, {
       tool: () => this.tool,
@@ -942,6 +957,27 @@ export class Viewer {
       };
     });
     return [...this.marks.summary(), ...implants];
+  }
+
+  /**
+   * The panoramic for the printer: the whole of it as a picture about `wide` pixels across, with
+   * the implants on it, and what the list says of each implant, in the list's order. `tag` is the short label an implant carries there. Null when there is
+   * no panoramic.
+   */
+  printable(wide = 3000): { picture: HTMLCanvasElement; implants: PrintedImplant[] } | null {
+    const pano = this.pano;
+    const picture = pano ? this.panoPane.picture(wide, this.invert) : null;
+    if (!pano || !picture) return null;
+    const implants = this.implants.items.map((im) => {
+        const sinus = this.sinusOf(im);
+        const nerve = Nerve.text(this.nerveGap(im));
+        return {
+          tag: Implants.shortName(im), name: im.name?.trim() ?? '', size: Implants.sizeText(im),
+          abutment: im.abutment ? this.implants.abutmentText(im) : null,
+          near: [sinus, nerve].filter((x): x is { text: string; near: boolean } => !!x),
+        };
+      });
+    return { picture, implants };
   }
 
   /** What the list says of an implant and the nearest sinus, or null when none is near. */

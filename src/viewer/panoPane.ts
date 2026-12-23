@@ -52,6 +52,8 @@ export interface PanoHost {
   implantHover(col: number, row: number): boolean;
   /** The wheel was turned over the panoramic: the cross-sections step along the jaw. */
   wheelSections(delta: number): void;
+  /** The Print button was pressed. */
+  print(): void;
 }
 
 const SLOT = 3;
@@ -60,6 +62,7 @@ const SECTION_COLOR = '#74c0fc';
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 30;
 const ICON_EXPAND = '<svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>';
+const ICON_PRINT = '<svg viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z"/></svg>';
 const ICON_RESET = '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>';
 
 type Mode = 'navigate' | 'pan' | 'zoom' | 'window' | 'implant' | 'nerve';
@@ -112,6 +115,10 @@ export class PanoPane {
     }
     this.slabSelect.value = 'standard';
     this.slabSelect.addEventListener('change', () => this.host.rebuild(this.slabSelect.value as SlabPreset));
+    const print = child('button', 'pane-btn pane-btn-text', tools);
+    print.innerHTML = `${ICON_PRINT}<span>Print</span>`;
+    print.title = 'Print the panoramic on one page, with any implants on it and their details in a box';
+    print.addEventListener('click', () => this.host.print());
     const reset = child('button', 'pane-btn', tools);
     reset.innerHTML = ICON_RESET;
     reset.title = 'Reset this view’s zoom, position and brightness';
@@ -156,6 +163,9 @@ export class PanoPane {
 
   // ---- geometry: image millimetres (across, down) <-> view pixels ------------------------
 
+  /** How much of the view the whole image takes at no zoom: a little under all of it. */
+  private fit = 0.98;
+
   private sizeMm(): [number, number] {
     const im = this.image!;
     return [im.width * im.mmPerCol, im.height * im.mmPerRow];
@@ -163,7 +173,7 @@ export class PanoPane {
 
   private scale(): number {
     const [w, h] = this.sizeMm();
-    return Math.min(this.rect.w / w, this.rect.h / h) * 0.98 * this.zoom;
+    return Math.min(this.rect.w / w, this.rect.h / h) * this.fit * this.zoom;
   }
 
   private toImage(x: number, y: number): [number, number] {
@@ -472,6 +482,219 @@ export class PanoPane {
     };
   }
 
+  /**
+   * The implants, as the view is set. `live` is the view itself, which also notes where each one
+   * was drawn (for the pointer) and gives the selected one its handle; a picture has neither.
+   */
+  private drawImplants(ctx: CanvasRenderingContext2D, live: boolean): void {
+    const image = this.image!;
+    const im2 = (voxel: Vec3): [number, number] => {
+      const q = image.fromVoxel(voxel);
+      return this.toScreen(q.col * image.mmPerCol, q.row * image.mmPerRow);
+    };
+    // Implants, as their length and width laid on the image. The dashed line is the clearance.
+    if (live) this.shown = [];
+    for (const im of this.host.implants()) {
+      const a = im2(im.top);
+      const b = im2(im.tip);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 2) continue;
+      const ux = (b[0] - a[0]) / len;
+      const uy = (b[1] - a[1]) / len;
+      const outline = (grow: number): [number, number][] => {
+        // Down one side from the top to the tip, then back up the other.
+        const g = grow * this.scale();
+        const last = im.profile.length - 1;
+        const edge = (side: number) =>
+          im.profile.map(([f, radius], i): [number, number] => {
+            const along = f * len + (i === 0 ? -g : i === last ? g : 0);
+            const r = (radius + grow) * this.scale() * side;
+            return [a[0] + ux * along + uy * r, a[1] + uy * along - ux * r];
+          });
+        return [...edge(1), ...edge(-1).reverse()];
+      };
+      const shape = (grow: number) => {
+        ctx.beginPath();
+        outline(grow).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+        ctx.closePath();
+      };
+      if (live) this.shown.push({ id: im.id, chosen: im.chosen, body: outline(0), tip: b });
+      if (im.abutment) {
+        // The abutment on the implant's top, and its path of draw as a shadow that fades away.
+        const n = im2(im.abutment.neck);
+        const e = im2(im.abutment.end);
+        const quad = (p: [number, number], q: [number, number], rp: number, rq: number) => {
+          const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+          const nx = (-(q[1] - p[1]) / l) * this.scale();
+          const ny = ((q[0] - p[0]) / l) * this.scale();
+          ctx.beginPath();
+          ctx.moveTo(p[0] + nx * rp, p[1] + ny * rp);
+          ctx.lineTo(q[0] + nx * rq, q[1] + ny * rq);
+          ctx.lineTo(q[0] - nx * rq, q[1] - ny * rq);
+          ctx.lineTo(p[0] - nx * rp, p[1] - ny * rp);
+          ctx.closePath();
+        };
+        const fade = ctx.createLinearGradient(n[0], n[1], e[0], e[1]);
+        fade.addColorStop(0, 'rgba(140,220,255,0.36)');
+        fade.addColorStop(1, 'rgba(140,220,255,0.05)');
+        quad(n, e, im.radius * 0.75, im.radius * 0.75);
+        ctx.fillStyle = fade;
+        ctx.fill();
+        // The abutment sits flat on the implant's top, as wide as the implant, and narrows to its path.
+        const side = uy * -(e[1] - n[1]) + -ux * (e[0] - n[0]) < 0 ? -1 : 1;
+        const l = Math.hypot(e[0] - n[0], e[1] - n[1]) || 1;
+        const px = ((-(e[1] - n[1]) / l) * side * im.radius * 0.75) * this.scale();
+        const py = (((e[0] - n[0]) / l) * side * im.radius * 0.75) * this.scale();
+        const r = im.radius * this.scale();
+        ctx.beginPath();
+        ctx.moveTo(a[0] + uy * r, a[1] - ux * r);
+        ctx.lineTo(n[0] + px, n[1] + py);
+        ctx.lineTo(n[0] - px, n[1] - py);
+        ctx.lineTo(a[0] - uy * r, a[1] + ux * r);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(140,220,255,0.45)';
+        ctx.fill();
+        ctx.strokeStyle = ABUTMENT_COLOR;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      shape(SAFETY_MM);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#ffd43b';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      shape(0);
+      ctx.fillStyle = 'rgba(255,140,198,0.3)';
+      ctx.fill();
+      ctx.strokeStyle = IMPLANT_COLOR;
+      ctx.lineWidth = im.chosen && live ? 2 : 1.5;
+      ctx.stroke();
+      // Its short label, on the implant itself.
+      ctx.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(40, 8, 26, 0.9)';
+      ctx.strokeText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
+      if (live && im.chosen && !im.placing) Implants.drawHandle(ctx, b[0], b[1]);
+    }
+  }
+
+  /**
+   * The whole panoramic as a picture for the printer, about `wide` pixels across, at the
+   * brightness the view is set to, whatever part of it the view is showing: with the implants as
+   * the view draws them, R and L, and a bar to measure by.
+   */
+  picture(wide: number, invert: boolean): HTMLCanvasElement | null {
+    const im = this.image;
+    if (!im) return null;
+    const [wMm, hMm] = this.sizeMm();
+    const W = Math.round(Math.max(wide, im.width));
+    const H = Math.round((W * hMm) / wMm);
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // The image enlarged smoothly (a cubic through four neighbours each way): first along the
+    // rows, then down the columns, and through the brightness window last.
+    const taps = (n: number, from: number) => {
+      const at = new Int32Array(4 * n);
+      const weight = new Float32Array(4 * n);
+      for (let q = 0; q < n; q++) {
+        const x = ((q + 0.5) * from) / n - 0.5;
+        const x0 = Math.floor(x);
+        const t = x - x0;
+        const w = [((-t + 2) * t - 1) * t * 0.5, ((3 * t - 5) * t * t + 2) * 0.5, ((-3 * t + 4) * t + 1) * t * 0.5, (t - 1) * t * t * 0.5];
+        for (let k = 0; k < 4; k++) {
+          at[4 * q + k] = clamp(x0 - 1 + k, 0, from - 1);
+          weight[4 * q + k] = w[k];
+        }
+      }
+      return { at, weight };
+    };
+    const across = taps(W, im.width);
+    const down = taps(H, im.height);
+    const rows = new Float32Array(W * im.height);
+    for (let y = 0; y < im.height; y++) {
+      const o = y * im.width;
+      for (let x = 0; x < W; x++) {
+        const q = 4 * x;
+        rows[y * W + x] =
+          im.data[o + across.at[q]] * across.weight[q] + im.data[o + across.at[q + 1]] * across.weight[q + 1] +
+          im.data[o + across.at[q + 2]] * across.weight[q + 2] + im.data[o + across.at[q + 3]] * across.weight[q + 3];
+      }
+    }
+    const pixels = ctx.createImageData(W, H);
+    const out = new Uint32Array(pixels.data.buffer);
+    const gain = 255 / Math.max(1, this.width);
+    const lift = 127.5 - this.center * gain;
+    for (let y = 0; y < H; y++) {
+      const q = 4 * y;
+      const r0 = down.at[q] * W, r1 = down.at[q + 1] * W, r2 = down.at[q + 2] * W, r3 = down.at[q + 3] * W;
+      const w0 = down.weight[q], w1 = down.weight[q + 1], w2 = down.weight[q + 2], w3 = down.weight[q + 3];
+      for (let x = 0; x < W; x++) {
+        let g = (rows[r0 + x] * w0 + rows[r1 + x] * w1 + rows[r2 + x] * w2 + rows[r3 + x] * w3) * gain + lift;
+        g = g < 0 ? 0 : g > 255 ? 255 : g | 0;
+        if (invert) g = 255 - g;
+        out[y * W + x] = 0xff000000 | (g << 16) | (g << 8) | g;
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+
+    // What is drawn over it, as on a screen this many pixels wide (which sets how heavy the lines
+    // and how large the labels are), with the whole image in view.
+    const screen = 1200;
+    const keep = { rect: this.rect, zoom: this.zoom, panX: this.panX, panY: this.panY, fit: this.fit };
+    this.rect = { ...this.rect, x: 0, y: 0, w: screen, h: (screen * H) / W };
+    this.zoom = 1;
+    this.panX = this.panY = 0;
+    this.fit = 1;
+    try {
+      ctx.setTransform(W / screen, 0, 0, W / screen, 0, 0);
+      this.drawImplants(ctx, false);
+      const h = this.rect.h;
+      const write = (text: string, x: number, y: number, align: CanvasTextAlign, size: number) => {
+        ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(text, x, y);
+      };
+      write('R', 14, h / 2, 'left', 16);
+      write('L', screen - 14, h / 2, 'right', 16);
+      // A bar 20 mm long, bottom right.
+      const bar = 20 * this.scale();
+      const x1 = screen - 16;
+      const y1 = h - 16;
+      for (const [color, width] of [['rgba(0,0,0,0.8)', 4], ['#fff', 1.6]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x1 - bar, y1 - 5);
+        ctx.lineTo(x1 - bar, y1);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x1, y1 - 5);
+        ctx.stroke();
+      }
+      write('20 mm', x1 - bar / 2, y1 - 11, 'center', 11);
+    } finally {
+      ({ rect: this.rect, zoom: this.zoom, panX: this.panX, panY: this.panY, fit: this.fit } = keep);
+    }
+    return canvas;
+  }
+
   /** Marks where the slice views' crosshair falls on the panoramic. */
   /** Each nerve canal as it falls on the image, kept until the image or the canal changes. */
   private nerveOf = new WeakMap<Float32Array, { image: unknown; at: Float32Array }>();
@@ -486,10 +709,6 @@ export class PanoPane {
 
     const at = im.fromVoxel(this.host.crosshair());
     const [x, y] = this.toScreen(at.col * im.mmPerCol, at.row * im.mmPerRow);
-    const im2 = (voxel: Vec3): [number, number] => {
-      const q = im.fromVoxel(voxel);
-      return this.toScreen(q.col * im.mmPerCol, q.row * im.mmPerRow);
-    };
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, this.rect.x * dpr, this.rect.y * dpr);
     ctx.beginPath();
@@ -631,98 +850,7 @@ export class PanoPane {
         ctx.stroke();
       });
     }
-    // Implants, as their length and width laid on the image. The dashed line is the clearance.
-    this.shown = [];
-    for (const im of this.host.implants()) {
-      const a = im2(im.top);
-      const b = im2(im.tip);
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (len < 2) continue;
-      const ux = (b[0] - a[0]) / len;
-      const uy = (b[1] - a[1]) / len;
-      const outline = (grow: number): [number, number][] => {
-        // Down one side from the top to the tip, then back up the other.
-        const g = grow * this.scale();
-        const last = im.profile.length - 1;
-        const edge = (side: number) =>
-          im.profile.map(([f, radius], i): [number, number] => {
-            const along = f * len + (i === 0 ? -g : i === last ? g : 0);
-            const r = (radius + grow) * this.scale() * side;
-            return [a[0] + ux * along + uy * r, a[1] + uy * along - ux * r];
-          });
-        return [...edge(1), ...edge(-1).reverse()];
-      };
-      const shape = (grow: number) => {
-        ctx.beginPath();
-        outline(grow).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-        ctx.closePath();
-      };
-      this.shown.push({ id: im.id, chosen: im.chosen, body: outline(0), tip: b });
-      if (im.abutment) {
-        // The abutment on the implant's top, and its path of draw as a shadow that fades away.
-        const n = im2(im.abutment.neck);
-        const e = im2(im.abutment.end);
-        const quad = (p: [number, number], q: [number, number], rp: number, rq: number) => {
-          const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-          const nx = (-(q[1] - p[1]) / l) * this.scale();
-          const ny = ((q[0] - p[0]) / l) * this.scale();
-          ctx.beginPath();
-          ctx.moveTo(p[0] + nx * rp, p[1] + ny * rp);
-          ctx.lineTo(q[0] + nx * rq, q[1] + ny * rq);
-          ctx.lineTo(q[0] - nx * rq, q[1] - ny * rq);
-          ctx.lineTo(p[0] - nx * rp, p[1] - ny * rp);
-          ctx.closePath();
-        };
-        const fade = ctx.createLinearGradient(n[0], n[1], e[0], e[1]);
-        fade.addColorStop(0, 'rgba(140,220,255,0.36)');
-        fade.addColorStop(1, 'rgba(140,220,255,0.05)');
-        quad(n, e, im.radius * 0.75, im.radius * 0.75);
-        ctx.fillStyle = fade;
-        ctx.fill();
-        // The abutment sits flat on the implant's top, as wide as the implant, and narrows to its path.
-        const side = uy * -(e[1] - n[1]) + -ux * (e[0] - n[0]) < 0 ? -1 : 1;
-        const l = Math.hypot(e[0] - n[0], e[1] - n[1]) || 1;
-        const px = ((-(e[1] - n[1]) / l) * side * im.radius * 0.75) * this.scale();
-        const py = (((e[0] - n[0]) / l) * side * im.radius * 0.75) * this.scale();
-        const r = im.radius * this.scale();
-        ctx.beginPath();
-        ctx.moveTo(a[0] + uy * r, a[1] - ux * r);
-        ctx.lineTo(n[0] + px, n[1] + py);
-        ctx.lineTo(n[0] - px, n[1] - py);
-        ctx.lineTo(a[0] - uy * r, a[1] + ux * r);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(140,220,255,0.45)';
-        ctx.fill();
-        ctx.strokeStyle = ABUTMENT_COLOR;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-      shape(SAFETY_MM);
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = '#ffd43b';
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      shape(0);
-      ctx.fillStyle = 'rgba(255,140,198,0.3)';
-      ctx.fill();
-      ctx.strokeStyle = IMPLANT_COLOR;
-      ctx.lineWidth = im.chosen ? 2 : 1.5;
-      ctx.stroke();
-      // Its short label, on the implant itself.
-      ctx.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(40, 8, 26, 0.9)';
-      ctx.strokeText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(im.name, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.5);
-      if (im.chosen && !im.placing) Implants.drawHandle(ctx, b[0], b[1]);
-    }
+    this.drawImplants(ctx, true);
     // Fainter when the crosshair is well off the slab, where the mark is only approximate.
     ctx.globalAlpha = at.offMm > 15 ? 0.35 : 0.9;
     const px = Math.round(x) + 0.5;

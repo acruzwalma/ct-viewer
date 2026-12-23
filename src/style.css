@@ -940,6 +940,15 @@ kbd {
   height: 15px;
 }
 
+.pane-btn-text {
+  display: flex;
+  gap: 5px;
+  width: auto;
+  padding: 0 8px 0 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
 /* Slice slider */
 
 .slider {
@@ -1888,4 +1897,115 @@ kbd {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* The panoramic on paper: one landscape page, the picture as large as it allows, the implants in a box under it. */
+#print-sheet {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 9mm;
+  }
+
+  html.printing,
+  html.printing body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  html.printing body > :not(#print-sheet) {
+    display: none !important;
+  }
+
+  html.printing #print-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 3mm;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+    color: #000;
+    font: 9.5pt/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+    break-inside: avoid;
+  }
+
+  .print-head {
+    display: flex;
+    align-items: baseline;
+    gap: 4mm;
+    font-size: 11pt;
+  }
+
+  .print-head strong {
+    font-size: 14pt;
+  }
+
+  .print-when {
+    margin-left: auto;
+    font-size: 9pt;
+    color: #444;
+  }
+
+  .print-figure {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .print-figure canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .print-implants {
+    padding: 2.5mm 3mm 3mm;
+    border: 0.3mm solid #000;
+    border-radius: 1.5mm;
+  }
+
+  .print-title {
+    margin-bottom: 1.5mm;
+    font-weight: 700;
+  }
+
+  .print-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2mm 5mm;
+  }
+
+  .print-implant {
+    display: flex;
+    align-items: flex-start;
+    gap: 2mm;
+    break-inside: avoid;
+  }
+
+  .print-tag {
+    flex: none;
+    min-width: 7mm;
+    padding: 0.3mm 1mm;
+    border: 0.3mm solid #000;
+    border-radius: 1mm;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .print-size,
+  .print-near {
+    font-weight: 700;
+  }
+
+  .print-foot {
+    font-size: 8pt;
+    color: #444;
+  }
 }

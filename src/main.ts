@@ -114,6 +114,7 @@ try {
       current = [center, width];
       markPresets();
     },
+    onPrint: printPano,
     onNerve(status) {
       nerve = status;
       const text = $('nerve-text');
@@ -934,6 +935,62 @@ async function closeScan(): Promise<void> {
   document.getElementById('app')!.hidden = true;
   location.reload();
 }
+
+// ---- printing the panoramic --------------------------------------------------------------
+
+const sheet = $('print-sheet');
+
+/**
+ * Lays the page out for the printer: the whole panoramic as large as the page allows, with any
+ * implants on it, and under it a box that says what each implant is. False when there is no
+ * panoramic to print.
+ */
+function preparePrint(): boolean {
+  const made = viewer?.printable();
+  if (!made) return false;
+  const el = (tag: string, cls: string, parent: HTMLElement, text?: string) => {
+    const e = document.createElement(tag);
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  };
+  sheet.replaceChildren();
+  const head = el('div', 'print-head', sheet);
+  el('strong', '', head, 'Panoramic');
+  el('span', '', head, [switches.privacy ? '' : infoPatient.textContent, infoStudy.textContent ? `scan of ${infoStudy.textContent}` : ''].filter(Boolean).join('  ·  '));
+  el('span', 'print-when', head, `Printed ${new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`);
+  el('div', 'print-figure', sheet).appendChild(made.picture);
+  if (made.implants.length) {
+    const box = el('div', 'print-implants', sheet);
+    el('div', 'print-title', box, made.implants.length === 1 ? 'Implant' : `Implants (${made.implants.length})`);
+    const grid = el('div', 'print-grid', box);
+    for (const im of made.implants) {
+      const row = el('div', 'print-implant', grid);
+      el('span', 'print-tag', row, im.tag);
+      const text = el('div', '', row);
+      el('div', 'print-size', text, im.name && im.name !== im.tag ? `${im.name}  ·  ${im.size}` : im.size);
+      if (im.abutment) el('div', '', text, im.abutment);
+      for (const n of im.near) el('div', n.near ? 'print-near' : '', text, n.text);
+    }
+  }
+  el('div', 'print-foot', sheet, 'Reconstructed from the CT scan with CT viewer. The bar on the picture is 20 mm.');
+  document.documentElement.classList.add('printing');
+  return true;
+}
+
+function printPano(): void {
+  if (preparePrint()) window.print();
+}
+
+// Print asked for from the browser's own menu, or with Ctrl+P, while the panoramic is on screen: the same page.
+window.addEventListener('beforeprint', () => {
+  if (!document.documentElement.classList.contains('printing') && viewer?.viewMode() === 'pano') preparePrint();
+});
+window.addEventListener('afterprint', () => {
+  document.documentElement.classList.remove('printing');
+  sheet.replaceChildren();
+});
 
 // ---- nothing is saved: say so before a scan is let go -----------------------------------
 
