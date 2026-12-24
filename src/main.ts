@@ -1006,7 +1006,7 @@ function preparePrint(): boolean {
       if (im.bone) el('div', '', text, im.bone);
     }
   }
-  el('div', 'print-foot', sheet, 'Reconstructed from the CT scan with CT viewer. The bar on the picture is 20 mm.');
+  el('div', 'print-foot', sheet, 'Reconstructed from the CT scan with CT viewer (© 2026 acruzwalma). The bar on the picture is 20 mm. A planning aid: the clinician remains responsible.');
   document.documentElement.classList.add('printing');
   return true;
 }

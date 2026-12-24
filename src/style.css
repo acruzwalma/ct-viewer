@@ -2072,3 +2072,12 @@ kbd {
   background: var(--accent);
   filter: brightness(1.08);
 }
+
+/* The owner's notice in the Help window. */
+.fine.legal {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.45;
+}

@@ -1,0 +1,53 @@
+CT viewer
+Copyright (c) 2026 acruzwalma. All rights reserved.
+
+1. What this covers
+   The CT viewer program: its source code in this repository and the files built from it
+   ("CT Viewer.html" and the hosted page), except the parts listed under 4 and 5.
+
+2. What you may do
+   If the owner gave you a copy or access, you may use it yourself, in your own practice.
+
+3. What you may not do without the owner's written permission
+   Copy it for others, share or publish it or a link to it, sell or rent it, change it, build
+   on it, take it apart to learn how it works, or remove this notice or the notices inside it.
+   Looking at this repository gives you no right to use, copy or change the code.
+
+4. The nerve canal networks
+   The file src/viewer/nerve.nets.ts holds numbers trained on the ToothFairy2 dataset, which is
+   under the Creative Commons Attribution-ShareAlike 4.0 licence. That file, and the same
+   numbers inside the built files, are offered under that licence (CC BY-SA 4.0,
+   https://creativecommons.org/licenses/by-sa/4.0/), not under 2 and 3 above. See the Credits in
+   README.md for the work to cite.
+
+5. Other people's work inside it
+   The built files include dicom-parser, under this licence:
+
+   The MIT License (MIT)
+
+   Copyright (c) 2014 Chris Hafey (chafey@gmail.com)
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+6. No warranty, and what it is for
+   The program is provided as it is, with no warranty of any kind. It is an aid to looking at
+   scans and planning; it does not diagnose, and it has not been cleared or approved as a
+   medical device. Measurements and automatic findings (nerve canals, sinuses, bone height) can
+   be wrong. The clinician using it remains responsible for every clinical decision, and the
+   owner is not liable for any loss or harm from its use.

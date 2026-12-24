@@ -351,6 +351,14 @@ The owner's list of future features, in the order they were asked for:
 Smaller ideas, not on that list: a magnifier while picking a cut's ends, the other kinds of compressed DICOM,
 measuring and cutting planes on the 3D model, adjusting the panoramic curve by hand.
 
+## Licence
+
+Copyright (c) 2026 acruzwalma. All rights reserved: see [LICENSE](LICENSE). In short, a copy is
+for the person or practice it was given to and may not be copied, shared, published or changed
+without the owner's written permission; the nerve canal networks alone are under CC BY-SA 4.0;
+and the program comes with no warranty and is not a cleared medical device. The same notice is
+in the Help window, at the top of each built file, on the start screen and on the print-out.
+
 ## Credits
 
 The nerve canal networks in `src/viewer/nerve.nets.ts` were learned from the ToothFairy2 set of
