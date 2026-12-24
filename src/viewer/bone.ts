@@ -248,10 +248,13 @@ export function findCrest(value: (t: number) => number, levels: BoneLevels): { t
   return { t: 0, fromTop: true, check: true, level };
 }
 
-/** What the list says of it. */
-export function boneText(h: BoneHeight): string {
-  const what = h.to === 'nerve' ? 'nerve canal' : 'sinus floor';
-  return `${h.fromTop ? 'implant top' : 'crest'} to ${what} ${h.mm.toFixed(1)} mm${h.edited ? ' (edited)' : h.check ? ' (check the crest)' : ''}`;
+/**
+ * What is said of it: "Bone 15.9 mm to nerve". Where the implant's top stands in for the crest
+ * that is said too, as is a line the user has changed. `marked` adds "(check)" for a crest worth
+ * a look, where nothing else on the page says so (a print-out, copied text).
+ */
+export function boneText(h: BoneHeight, marked = true): string {
+  return `Bone ${h.mm.toFixed(1)} mm to ${h.to === 'nerve' ? 'nerve' : 'sinus'}${h.fromTop ? ', from implant top' : ''}${h.edited ? ' (edited)' : marked && h.check ? ' (check)' : ''}`;
 }
 
 // ---- on a view ------------------------------------------------------------------------------

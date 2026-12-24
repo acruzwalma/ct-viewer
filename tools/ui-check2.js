@@ -1,0 +1,12 @@
+// The size menu's abutment-only buttons, on the selected implant; and the hint for a tool that does nothing on the panoramic.
+const { chromium } = require('playwright'); const S = '/tmp/claude-0/s/353964238383/scratchpad';
+(async () => { const b = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] }); const p = await (await b.newContext({ viewport: { width: 1440, height: 810 } })).newPage(); p.on('pageerror', (e) => console.log('[pageerror]', e.message)); const tick = (ms = 300) => p.waitForTimeout(ms);
+  await p.goto('http://localhost:4173/'); await p.setInputFiles('#pick-folder', S + '/public/K09'); await p.waitForFunction(() => window.ctv.volume && !window.ctv.loading && window.ctv.viewer.pano, null, { timeout: 90000 }); await p.click('#views [data-view=pano]'); await tick(900);
+  const at = (fx, fy) => p.evaluate(([fx, fy]) => { const pn = window.ctv.viewer.panoPane, im = pn.image; const [x, y] = pn.toScreen(fx * im.width * im.mmPerCol, fy * im.height * im.mmPerRow); const r = pn.el.getBoundingClientRect(); return { x: r.left + x, y: r.top + y }; }, [fx, fy]);
+  await p.click('.rail-btn[data-tool=implant]'); await tick(150); const a = await at(0.3, 0.6), c = await at(0.3, 0.7); await p.mouse.click(a.x, a.y); await tick(250); await p.mouse.click(c.x, c.y); await tick(400);
+  await p.evaluate(() => { const v = window.ctv.viewer; v.implantMenuAt(v.implants.selected, 620, 120); }); await tick(300);
+  const along = () => p.evaluate(() => Array.from(document.querySelectorAll('.implant-menu .implant-along')).filter((x) => !x.hidden && x.offsetParent).map((x) => x.textContent));
+  console.log('no abutment:', JSON.stringify(await along())); await p.click('.implant-abutment [data-k="17"]'); await tick(300); console.log('with abutment:', JSON.stringify(await along())); await p.mouse.click(400, 760); await tick(200);
+  await p.keyboard.press('d'); await tick(200); await p.mouse.move(700, 250); await tick(250); console.log('Distance over the panoramic, hint:', JSON.stringify(await p.evaluate(() => ({ shown: !document.getElementById('hint').hidden, text: document.getElementById('hint').textContent }))));
+  await p.click('#view'); await tick(150); await p.click('[data-switch=tips]'); await tick(200); console.log('hints switched off: ? shown', await p.evaluate(() => !document.getElementById('tip').hidden), '| hint shown', await p.evaluate(() => !document.getElementById('hint').hidden));
+  await b.close(); })();

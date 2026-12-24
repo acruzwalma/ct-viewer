@@ -1064,7 +1064,7 @@ export class Viewer {
   private boneListed(im: Implant): { text: string; edited: boolean; editing: boolean; found: boolean; check: boolean } | undefined {
     if (!this.boneOn && this.boneEdit !== im.id) return undefined;
     const h = this.boneOf(im);
-    return { text: h ? boneText(h) : 'none: no bone, confirmed nerve canal or sinus on its line', edited: !!h?.edited, editing: this.boneEdit === im.id, found: !!h, check: !!h?.check && !h.edited };
+    return { text: h ? boneText(h, false) : 'Bone —', edited: !!h?.edited, editing: this.boneEdit === im.id, found: !!h, check: !!h?.check && !h.edited };
   }
 
   private drawBone(ctx: CanvasRenderingContext2D, view: PaneView): void {
@@ -1699,7 +1699,17 @@ export class Viewer {
     };
     row('Diameter', DIAMETERS, 'd');
     row('Length', LENGTHS, 'l');
+    // The long lengths (zygomatic, pterygoid) wait behind a link at the end of the lengths.
+    const longer = el('button', 'implant-chip implant-more', menu.lastElementChild as HTMLElement);
+    longer.textContent = 'Longer ▸';
+    longer.dataset.k = 'longer';
+    longer.title = '18 to 50 mm';
+    longer.addEventListener('click', () => {
+      this.longOpen = !this.longOpen;
+      this.markSizes();
+    });
     row('Longer', LONG_LENGTHS, 'l');
+    (menu.lastElementChild as HTMLElement).classList.add('implant-longer');
     // The abutment: none, the standard angle that fits best, or one chosen by hand.
     const chips = (name: string, cls: string, items: [string, string, () => void][]) => {
       const r = el('div', `implant-row ${cls}`, menu);
@@ -1727,7 +1737,7 @@ export class Viewer {
     ]);
     const parallel = el('button', 'implant-along implant-parallel', menu);
     parallel.textContent = 'Make the other abutments parallel to this one';
-    parallel.title = 'Each other implant gets the standard abutment, turned the right way, that brings its path closest to this one’s';
+    parallel.title = 'Each other implant gets the standard abutment that fits this path best';
     parallel.addEventListener('click', () => {
       if (this.sizeFor === null) return;
       this.implants.parallelTo(this.sizeFor);
@@ -1735,35 +1745,31 @@ export class Viewer {
     });
     const along = el('button', 'implant-along', menu);
     along.textContent = 'View along the implant';
-    along.title = 'A slice through the implant’s whole length that the wheel turns about it. Use it for implants set at an angle.';
+    along.title = 'A slice through its whole length; the wheel turns it';
     along.addEventListener('click', () => this.sizeFor !== null && this.viewAlongImplant(this.sizeFor));
-    const compare = el('button', 'implant-along', menu);
+    const compare = el('button', 'implant-along implant-with-abutment', menu);
     compare.textContent = 'Compare abutment angles';
-    compare.title = 'Opens a small window with the angle between this implant’s path of draw and each other one in the same jaw. It follows along while you turn or change abutments.';
+    compare.title = 'The angle between this path of draw and each other one in the jaw';
     compare.addEventListener('click', () => {
       this.closeSizeMenu();
       this.angles.show();
     });
-    const down = el('button', 'implant-along', menu);
+    const down = el('button', 'implant-along implant-with-abutment', menu);
     down.textContent = 'Look down the path of draw';
-    down.title = 'Turns the 3D model to look straight down this implant’s path of draw, with only its own jaw showing, so you see where the screw channel comes out on the biting surface';
+    down.title = 'The 3D model seen straight down this implant’s path of draw';
     down.addEventListener('click', () => this.sizeFor !== null && void this.lookDownPath(this.sizeFor));
     const across = el('button', 'implant-along', menu);
     across.textContent = 'Show on the cross-sections';
-    across.title = 'Brings the cross-sections to this implant, so the middle one passes through it';
+    across.title = 'Brings the cross-sections to this implant';
     across.addEventListener('click', () => this.sizeFor !== null && this.showImplantOnSections(this.sizeFor));
-    const remove = el('button', 'implant-along implant-delete', menu);
-    remove.textContent = 'Delete this implant';
-    remove.addEventListener('click', () => {
-      const id = this.sizeFor;
-      this.closeSizeMenu();
-      if (id !== null) this.implants.remove(id);
-    });
     // A press anywhere else puts the menu away.
     document.addEventListener('pointerdown', (ev) => {
       if (!menu.hidden && !menu.contains(ev.target as Node)) this.closeSizeMenu();
     }, true);
   }
+
+  /** Whether the long lengths are showing in the size menu. */
+  private longOpen = false;
 
   private markSizes(): void {
     const im = this.sizeFor === null ? undefined : this.implants.get(this.sizeFor);
@@ -1772,8 +1778,17 @@ export class Viewer {
       this.nameInput.placeholder = `No. ${im.id}`;
     }
     const ab = im?.abutment;
+    // The long lengths show once asked for, and always for an implant that has one.
+    const long = !!im && LONG_LENGTHS.includes(im.length);
+    this.sizeMenu.querySelector<HTMLElement>('.implant-longer')!.hidden = !this.longOpen && !long;
+    for (const b of this.sizeMenu.querySelectorAll<HTMLElement>('.implant-with-abutment')) b.hidden = !ab;
     for (const b of this.sizeMenu.querySelectorAll<HTMLElement>('.implant-chip')) {
       const k = b.dataset.k;
+      if (k === 'longer') {
+        b.hidden = long;
+        b.textContent = this.longOpen ? 'Longer ▾' : 'Longer ▸';
+        continue;
+      }
       let on: boolean;
       if (k === undefined) on = !!im && (b.dataset.d !== undefined ? Number(b.dataset.d) === im.diameter : Number(b.dataset.l) === im.length);
       else if (b.parentElement!.classList.contains('implant-abutment')) on = k === 'none' ? !ab : !!ab && (k === 'best' ? ab.angle === null : ab.angle === Number(k));

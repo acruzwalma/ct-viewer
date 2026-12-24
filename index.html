@@ -41,8 +41,19 @@
         <div class="spacer"></div>
 
         <div id="controls" class="controls" hidden>
-          <div id="presets" class="chips" role="radiogroup" aria-label="Brightness preset"></div>
-          <span id="wl" class="wl" title="Window level and width"></span>
+          <div class="menu-wrap">
+            <button id="bright" class="btn" aria-haspopup="menu" aria-expanded="false" title="Brightness of the slice views">
+              <span class="bright-label">Brightness</span>
+              <span id="bright-now" class="keep">Default</span>
+              <svg class="caret" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
+            </button>
+            <div id="bright-menu" class="menu menu-right bright-menu" role="menu" hidden>
+              <div id="presets" class="menu-list" role="radiogroup" aria-label="Brightness preset"></div>
+              <div class="menu-sep"></div>
+              <div class="menu-label"><span>Now</span><span id="wl" class="wl" title="Window level and width"></span></div>
+              <div class="menu-note">Right-drag on a view changes it by hand.</div>
+            </div>
+          </div>
 
           <div id="marks-wrap" class="menu-wrap" hidden>
             <button id="marks" class="btn" aria-haspopup="menu" aria-expanded="false" title="The implants and measurements on this scan">
@@ -55,7 +66,7 @@
               <div id="marks-head" class="menu-label marks-head" title="Drag this bar to float the list over the views"><span>Implants and measurements</span><span id="marks-voxel"></span><button id="marks-dock" class="marks-dock" title="Put the list back in the top bar" aria-label="Put the list back in the top bar" hidden>✕</button></div>
               <div id="marks-list" class="marks-list"></div>
               <div class="menu-sep"></div>
-              <button id="bone-switch" role="menuitemcheckbox" aria-checked="false" title="For each implant, the bone from the crest of the ridge to the top of the nerve canal or the floor of the sinus, along the implant's own line. Edit opens the line to be corrected"><span>Bone height</span></button>
+              <button id="bone-switch" role="menuitemcheckbox" aria-checked="false" title="Bone from the crest to the nerve canal or sinus floor, for each implant"><span>Bone height</span></button>
               <button role="menuitem" data-act="copy-marks"><span>Copy all as text</span></button>
               <button role="menuitem" data-act="clear-marks"><span>Delete all</span></button>
             </div>
@@ -78,9 +89,10 @@
               <button role="menuitemcheckbox" data-switch="invert"><span>Invert</span><kbd>I</kbd></button>
               <button role="menuitemcheckbox" data-switch="link"><span>Zoom all views together</span><kbd>K</kbd></button>
               <button role="menuitemcheckbox" data-switch="privacy"><span>Hide patient details</span><kbd>H</kbd></button>
-              <button role="menuitemcheckbox" data-switch="tips"><span>Show tips</span></button>
+              <button role="menuitemcheckbox" data-switch="tips"><span>Hints and the ? button</span></button>
               <div class="menu-sep"></div>
               <button role="menuitem" data-act="reset"><span>Reset all views</span><kbd>R</kbd></button>
+              <button id="fullscreen" role="menuitem"><span id="fullscreen-label">Full screen</span><kbd>F</kbd></button>
               <div class="menu-sep"></div>
               <div class="menu-label">Scan</div>
               <div id="details" class="menu-details"></div>
@@ -92,75 +104,80 @@
       <div class="body">
         <nav id="rail" class="rail" aria-label="Tools" hidden>
           <div id="tools" class="rail-tools" role="radiogroup" aria-label="Tool">
-            <button class="rail-btn" role="radio" data-tool="crosshair" title="Browse: click to move all three views, wheel to scroll, right-drag for brightness (C)">
+            <button class="rail-btn" role="radio" data-tool="crosshair" title="Browse (C)">
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></svg>
               <span>Browse</span>
             </button>
-            <button class="rail-btn" role="radio" data-tool="ruler" title="Distance: drag from one point to the other (D)">
-              <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
-              <span>Distance</span>
-            </button>
-            <button class="rail-btn" role="radio" data-tool="implant" title="Implant: click where its top goes, then where its tip goes, on any view or the 3D model. Double-click for a standard upright one. Then drag it to move it, and drag the round handle at its tip to tilt it">
+            <button class="rail-btn" role="radio" data-tool="implant" title="Implant: click where its top goes, then its tip">
               <svg viewBox="0 0 24 24"><path d="M8 3h8v4l-1 12-3 3-3-3L8 7z" /><path d="M8.3 10h7.4M8.6 14h6.8" /></svg>
               <span>Implant</span>
             </button>
             <div class="rail-wrap">
-              <button class="rail-btn" role="radio" data-tool="nerve" aria-haspopup="menu" aria-controls="nerve-menu" title="Nerve: shows the nerve canals of the lower jaw as the viewer found them, in amber, on the panoramic. Drag them until they lie right, then Confirm: they turn green, and implants show their distance to them. After that this button opens a menu: canals on or off, or change one of them">
+              <button class="rail-btn" role="radio" data-tool="nerve" aria-haspopup="menu" aria-controls="nerve-menu" title="Nerve canals">
                 <svg viewBox="0 0 24 24"><path d="M3 9c4 0 5 6 9 6s5-4 9-4" /><circle cx="12" cy="15" r="2.2" /></svg>
                 <span>Nerve</span>
               </button>
               <div id="nerve-menu" class="menu rail-menu" role="menu" hidden>
-                <button id="nerve-show" role="menuitemcheckbox" aria-checked="true" title="Show or hide the nerve canals and the implant distances to them, without changing them"><span>Show nerve canals</span></button>
+                <button id="nerve-show" role="menuitemcheckbox" aria-checked="true" title="Also hides the implant distances to them"><span>Show nerve canals</span></button>
                 <div class="menu-sep"></div>
-                <button id="nerve-edit-right" role="menuitem" title="Make the canal on the patient's right changeable again, on the panoramic; the other stays as it is"><span>Edit right canal</span></button>
-                <button id="nerve-edit-left" role="menuitem" title="Make the canal on the patient's left changeable again, on the panoramic; the other stays as it is"><span>Edit left canal</span></button>
+                <button id="nerve-edit-right" role="menuitem" title="The other canal stays as it is"><span>Edit right canal</span></button>
+                <button id="nerve-edit-left" role="menuitem" title="The other canal stays as it is"><span>Edit left canal</span></button>
               </div>
             </div>
-            <button class="rail-btn" role="switch" data-switch="sinus" title="Sinus: shows or hides the outline of the maxillary sinuses, and how far implants are from them.">
+            <button class="rail-btn" role="switch" data-switch="sinus" title="Sinus outline, on or off">
               <svg viewBox="0 0 24 24"><path d="M5.5 9c1.5-3.5 11.500-3.500 13 0 1.500 3.500 0.800 7.500-2.200 8.500-1.800 0.600-2.800-1.500-4.300-1.500s-2.500 2.100-4.300 1.500C4.700 16.500 4 12.500 5.500 9z" /></svg>
               <span>Sinus</span>
             </button>
-            <button id="more-tools" class="rail-btn rail-more" aria-expanded="false" aria-controls="tools-more" title="More tools: angle, region, cut, and tools that stand in for the mouse wheel and buttons">
-              <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
-              <span>More tools</span>
+            <button class="rail-btn" role="radio" data-tool="ruler" title="Distance: click two points (D)">
+              <svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l1.5-4M4 20l4-1.5M20 4l-1.5 4M20 4l-4 1.5" /></svg>
+              <span>Distance</span>
             </button>
-            <div id="tools-more" class="rail-group" hidden>
-              <button class="rail-btn" role="radio" data-tool="angle" title="Angle: drag along the first arm into the corner, then click where the second arm ends (A)">
+            <div class="rail-wrap">
+              <button id="more-tools" class="rail-btn rail-more" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-more" title="More tools">
+                <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18" cy="12" r="1.4" /></svg>
+                <span id="more-label">More</span>
+              </button>
+              <div id="tools-more" class="menu rail-menu more-menu" role="menu" hidden>
+              <button class="rail-btn" role="radio" data-tool="angle" title="Angle between two arms">
                 <svg viewBox="0 0 24 24"><path d="M20 19H4L15 5" /><path d="M11 19a7 7 0 0 0-2.2-5.1" /></svg>
                 <span>Angle</span>
+                <kbd>A</kbd>
               </button>
-              <button class="rail-btn" role="radio" data-tool="roi" title="Region: drag an ellipse to read its average grey value and area (E)">
+              <button class="rail-btn" role="radio" data-tool="roi" title="Average grey value and area">
                 <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6" /></svg>
                 <span>Region</span>
+                <kbd>E</kbd>
               </button>
-              <button class="rail-btn" role="radio" data-tool="cut" title="Cut: click the two ends of something, on any view or the 3D model, to measure between them and slice through both. Or drag a line across a slice (Q)">
+              <button class="rail-btn" role="radio" data-tool="cut" title="Slice through two points">
                 <svg viewBox="0 0 24 24"><path d="M4 18 20 6" /><rect x="2.5" y="16.5" width="3" height="3" /><rect x="18.5" y="4.5" width="3" height="3" /></svg>
                 <span>Cut</span>
+                <kbd>Q</kbd>
               </button>
-              <div class="rail-sep" role="separator"></div>
-              <button class="rail-btn" role="radio" data-tool="scroll" title="Scroll: drag up or down through slices (S)">
+              <div class="menu-sep"></div>
+              <button class="rail-btn" role="radio" data-tool="scroll" title="Drag to scroll slices">
                 <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg>
                 <span>Scroll</span>
+                <kbd>S</kbd>
               </button>
-              <button class="rail-btn" role="radio" data-tool="window" title="Brightness and contrast: drag up/down and left/right (W). Right-drag does this with any tool.">
+              <button class="rail-btn" role="radio" data-tool="window" title="Drag for brightness and contrast">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>
                 <span>Contrast</span>
+                <kbd>W</kbd>
               </button>
-              <button class="rail-btn" role="radio" data-tool="pan" title="Pan: drag to move the image (P). Shift-drag does this with any tool.">
+              <button class="rail-btn" role="radio" data-tool="pan" title="Drag to move the image">
                 <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2 9 5M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3" /></svg>
                 <span>Pan</span>
+                <kbd>P</kbd>
               </button>
-              <button class="rail-btn" role="radio" data-tool="zoom" title="Zoom: drag up or down (Z). Ctrl-scroll or pinch does this with any tool.">
+              <button class="rail-btn" role="radio" data-tool="zoom" title="Drag to zoom">
                 <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 8v5M8 10.5h5" /></svg>
                 <span>Zoom</span>
+                <kbd>Z</kbd>
               </button>
+              </div>
             </div>
           </div>
           <div class="rail-spacer"></div>
-          <button id="fullscreen" class="rail-btn" title="Full screen (F)">
-            <svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" /></svg>
-            <span>Full screen</span>
-          </button>
           <button id="help" class="rail-btn" title="Controls and shortcuts (?)">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01" /></svg>
             <span>Help</span>
@@ -201,20 +218,23 @@
 
           <div id="bone-bar" class="nerve-bar" hidden>
             <span id="bone-text"></span>
+            <button id="bone-help" class="help-q" aria-label="How to change a bone height">?</button>
             <button id="bone-reset" class="btn" hidden title="Back to what the viewer measures">Reset</button>
             <button id="bone-done" class="btn primary" title="Finish changing this line, and close the view along the implant">Done</button>
           </div>
           <div id="nerve-bar" class="nerve-bar" hidden>
             <span id="nerve-text">Looking for the nerve canals…</span>
+            <button id="nerve-help" class="help-q" aria-label="How to adjust a canal" hidden>?</button>
             <button id="nerve-draw" class="btn" hidden>Draw canal</button>
-            <button id="nerve-clear" class="btn" hidden title="Forget my changes: back to the canals as the viewer found them">Back to proposal</button>
-            <button id="nerve-confirm" class="btn primary" hidden title="The canals lie right: lock them, and measure implants against them">Confirm</button>
+            <button id="nerve-clear" class="btn" hidden title="Forget my changes">Back to proposal</button>
+            <button id="nerve-confirm" class="btn primary" hidden title="Lock the canals and measure implants against them">Confirm</button>
           </div>
 
           <div class="bottom-stack">
             <div id="notices" class="notices"></div>
           </div>
-          <div id="tip" class="tip" role="status" hidden></div>
+          <div id="hint" class="hint" role="status" hidden></div>
+          <button id="tip" class="help-q tip-q" aria-label="What can I do here?" hidden>?</button>
           <div id="dropzone" class="dropzone" hidden><div>Drop to open</div></div>
         </main>
       </div>
@@ -229,6 +249,8 @@
       <div class="menu-sep"></div>
       <button id="print-go" role="menuitem" class="menu-go"><span>Print</span></button>
     </div>
+
+    <div id="help-card" class="help-card" role="tooltip" hidden></div>
 
     <div id="print-sheet" aria-hidden="true"></div>
 

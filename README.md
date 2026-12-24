@@ -14,7 +14,7 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Each view has a slice slider, an enlarge button and a reset button. Crosshair lines can be
   dragged one plane at a time.
 - Tools: crosshair, scroll, contrast, pan, zoom. Zoom is linked across views unless switched off.
-- One-click brightness presets, with the values shown beside the pointer while adjusting.
+- Brightness presets in one menu, with the values shown beside the pointer while adjusting.
 - One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
   curved slab that follows the bone at every height from the chin to the condyles. Click a
   point on it to bring every view there.
@@ -143,8 +143,24 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Grey value and millimetre position under the pointer (hold a finger still on touch screens).
 - One switch between Slices, Panoramic and 3D (also V, N and T). Both extra views are prepared
   in the background after loading, so switching is immediate.
-- Browse, Distance, Implant, Nerve (a tool the first time, then a menu) and the Sinus switch are always on the tool rail; the rest sit under More tools. A tip line says
-  what the current tool does, and a tool that does not apply to a view says so there.
+- The tool rail is in order of use: Browse, Implant, Nerve (a tool the first time, then a menu),
+  the Sinus switch, Distance, and More, which opens the rest (Angle, Region, Cut, and the tools
+  that stand in for the wheel and mouse buttons) as a menu beside the rail with each tool's key;
+  the More button takes the name of a tool chosen from it. The switch between Slices, Panoramic
+  and 3D is the largest thing in the top bar. Brightness is one button there that names the
+  preset in use (or “Custom”) and opens the presets; keys 1 to 5 still choose them. Full screen
+  is in the View menu (and on F).
+- Instructions are not kept on the screen. A small ? beside a thing says how it is used when it
+  is pointed at, focused or pressed: one in the corner of the views for the tool in hand and the
+  view last pointed at, one on the bar while a nerve canal or a bone height is being changed, one
+  beside a bone height marked “check” or missing. Only a step that is under way (“now click
+  where the tip goes”) or a tool that does nothing where the pointer is, is said on the screen,
+  in a small strip over the bottom of the views. “Hints and the ? button” in the View menu
+  turns both off.
+- In the implants window an implant takes two lines: its size, what it lies near (in red when
+  too near), and with Bone height on, “Bone 15.9 mm to nerve” with Edit. The implant's size
+  menu keeps the long lengths behind “Longer”, and shows the abutment comparisons only for an
+  implant that has an abutment.
 - Finger-sized controls on touch screens; tools move to a bottom bar on narrow screens.
 
 ## Run it
@@ -216,7 +232,7 @@ npm run dev
   grey values are read from the plane's middle, not averaged over its 1 mm thickness.
 - Bone height (a switch in the implants window, off to begin with) gives for each implant the
   bone from the crest of the ridge to the top of the nerve canal (lower jaw) or to the floor of
-  the sinus (upper jaw), along the implant's own middle line: “crest to nerve canal 15.7 mm”.
+  the sinus (upper jaw), along the implant's own middle line: “Bone 15.7 mm to nerve”.
   The line, a mark across it at each end and the length are drawn on the slices, cross-sections
   and the view along the implant. Edit on an implant's line brings up the view along that
   implant, which holds the whole line, with a knobbed mark at each end to slide along it; Reset
@@ -228,9 +244,9 @@ npm run dev
   judged on the line itself: half way between the scan's soft tissue and the brightest bone on
   the line near the top, for half a millimetre in a row. With no such place and the top in soft
   tissue, the first bone within 14 mm along the line is taken; with the top in bone or a tooth,
-  the top itself, and the line then reads “implant top to …”. A crest that is not where the
+  the top itself, and the line then ends “from implant top”. A crest that is not where the
   implant's top says it should be (over 3.5 mm above the top or over 1 mm under it), or that
-  was not found near the top, is marked “check the crest”, in amber. The canal's top is taken
+  was not found near the top, carries an amber “check” tag. The canal's top is taken
   where the line comes nearest a canal's middle, less the canal's half width (1.5 mm), and only
   for a canal that has been confirmed and that the line passes within 8 mm of; the sinus floor
   is where the line reaches the sinus the viewer found, set back to the last bone before it.

@@ -107,7 +107,7 @@ export class PanoPane {
 
     const tools = child('div', 'pane-tools', e);
     this.slabSelect = child('select', 'pane-select', tools);
-    this.slabSelect.title = 'Slab thickness: how much depth around the arch is included';
+    this.slabSelect.title = 'How much depth around the arch is included';
     for (const [value, label] of [['thin', 'Thin slab'], ['standard', 'Standard slab'], ['thick', 'Thick slab']]) {
       const o = child('option', '', this.slabSelect);
       o.value = value;
@@ -117,7 +117,7 @@ export class PanoPane {
     this.slabSelect.addEventListener('change', () => this.host.rebuild(this.slabSelect.value as SlabPreset));
     const print = child('button', 'pane-btn pane-btn-text', tools);
     print.innerHTML = `${ICON_PRINT}<span>Print</span>`;
-    print.title = 'Print the panoramic on one page: choose what goes on it (implants and their labels, nerve canals, sinus outline)';
+    print.title = 'Print the panoramic';
     print.setAttribute('aria-haspopup', 'menu');
     print.addEventListener('click', () => this.host.print(print.getBoundingClientRect()));
     const reset = child('button', 'pane-btn', tools);

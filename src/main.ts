@@ -44,6 +44,8 @@ const viewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#vi
 const moreButton = $('more-tools');
 const moreGroup = $('tools-more');
 const tip = $('tip');
+const hint = $('hint');
+const brightButton = $('bright');
 let currentTool: Tool = 'crosshair';
 let context: Context = { over: null, selected: false, pendingAngle: false, hasCut: false, picking: false, cutThroughPoints: false, implant: false, alongImplant: false, placing: false, fixingJaws: false };
 
@@ -98,6 +100,78 @@ for (const id of Object.keys(switches) as SwitchId[]) {
   if (saved !== null && id !== 'invert') switches[id] = saved === '1';
 }
 
+// ---- help on hover ----------------------------------------------------------------------
+//
+// Instructions do not sit on the screen: a small ? beside a thing says how it is used when it is
+// pointed at, focused or pressed.
+
+const helpCard = $('help-card');
+const helps = new WeakMap<Element, { title: string; lines: string[] }>();
+let helpFor: Element | null = null;
+
+function showHelp(chip: Element): void {
+  const help = helps.get(chip);
+  if (!help) return;
+  helpFor = chip;
+  const title = document.createElement('b');
+  title.textContent = help.title;
+  helpCard.replaceChildren(
+    title,
+    ...help.lines.map((line) => {
+      const row = document.createElement('div');
+      row.textContent = line;
+      return row;
+    }),
+  );
+  helpCard.hidden = false;
+  // Under the ?, or over it where there is no room under; kept on the screen.
+  const at = chip.getBoundingClientRect();
+  const w = helpCard.offsetWidth;
+  const h = helpCard.offsetHeight;
+  const top = at.bottom + 8 + h > window.innerHeight - 8 ? at.top - h - 8 : at.bottom + 8;
+  helpCard.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, at.left + at.width / 2 - w / 2)))}px`;
+  helpCard.style.top = `${Math.round(Math.max(8, top))}px`;
+}
+
+function hideHelp(): void {
+  helpFor = null;
+  helpCard.hidden = true;
+}
+
+/** Gives a ? what it says. */
+function setHelp(chip: HTMLElement, title: string, lines: string[]): void {
+  helps.set(chip, { title, lines });
+  if (helpFor === chip) showHelp(chip);
+}
+
+/** A ? to put beside something. */
+function helpChip(title: string, lines: string[]): HTMLButtonElement {
+  const chip = document.createElement('button');
+  chip.className = 'help-q';
+  chip.type = 'button';
+  chip.textContent = '?';
+  chip.setAttribute('aria-label', title);
+  setHelp(chip, title, lines);
+  return chip;
+}
+
+const helpUnder = (target: EventTarget | null) => (target instanceof Element ? target.closest('.help-q') : null);
+document.addEventListener('pointerover', (e) => {
+  const chip = helpUnder(e.target);
+  if (chip) showHelp(chip);
+  else if (helpFor && document.activeElement !== helpFor) hideHelp();
+});
+document.addEventListener('focusin', (e) => {
+  const chip = helpUnder(e.target);
+  if (chip) showHelp(chip);
+});
+document.addEventListener('focusout', (e) => {
+  if (helpUnder(e.target)) hideHelp();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && helpFor) hideHelp();
+});
+
 // ---- viewer -----------------------------------------------------------------------------
 
 let viewer: Viewer | null = null;
@@ -121,17 +195,22 @@ try {
       const one = status.sides.filter((x) => x.editing);
       const which = one.length === 1 && status.sides.length > 1 ? `${one[0].name[0].toUpperCase()}${one[0].name.slice(1)} canal: ` : '';
       const side = status.side ? ` ${status.side} side` : '';
+      const canals = which ? 'the canal' : status.canals > 1 ? 'the canals' : 'the canal';
       text.textContent = status.busy
         ? 'Looking for the nerve canals…'
         : status.drawing
-          ? `${which}Click along the canal on the panoramic, from the mental foramen to the lingula; then set its depth in the cross-sections.`
+          ? `${which}Click along the canal, front to back`
           : one.some((x) => x.has)
-            ? `${which}${!which && status.missing ? 'One canal found. ' : ''}Drag a point, or the canal where there is none (the cursor shows a +), until it lies right. Then Confirm.`
+            ? `${which}${!which && status.missing ? 'One canal found. ' : ''}${which ? 'Adjust it' : `Adjust ${canals}`}, then confirm`
             : 'No canal was found here.';
+      const help = $('nerve-help');
+      help.hidden = status.busy || (!status.drawing && !one.some((x) => x.has));
+      if (status.drawing) setHelp(help, 'Drawing a nerve canal', ['Click along the canal on the panoramic, from the mental foramen back to the lingula', 'Then set its depth in the cross-sections', 'Stop drawing when the points are down']);
+      else setHelp(help, 'Adjusting a nerve canal', ['Drag a point to move it', 'Drag the canal itself to add a point (the cursor shows +)', 'Diamonds are its two ends', 'Delete or right-click removes a point', 'Ctrl+Z undoes', 'Set the depth in the cross-sections']);
       const draw = $('nerve-draw') as HTMLButtonElement;
       draw.hidden = status.busy;
       draw.textContent = status.drawing ? 'Stop drawing' : one.length && !one.some((x) => x.has) ? 'Draw canal' : `Redraw${side}`;
-      draw.title = status.drawing ? 'Stop putting points down with each click on the panoramic' : 'Clear this canal and put it down yourself: click along it on the panoramic, from the mental foramen to the lingula';
+      draw.title = status.drawing ? 'Stop putting points down' : 'Clear this canal and click it in yourself';
       draw.setAttribute('aria-pressed', String(status.drawing));
       const clear = $('nerve-clear') as HTMLButtonElement;
       clear.hidden = !status.changed;
@@ -165,9 +244,12 @@ try {
     onTool(tool) {
       currentTool = tool;
       for (const b of toolButtons) b.setAttribute('aria-checked', String(b.dataset.tool === tool));
-      // A tool chosen by its key may sit in the closed group: light the button that opens it.
-      const hidden = !!moreGroup.querySelector(`[data-tool="${tool}"]`) && moreGroup.hidden === true;
-      moreButton.classList.toggle('holds-tool', hidden);
+      // A tool from the More menu: the button that opens it lights up and takes the tool's name.
+      const inside = moreGroup.querySelector(`[data-tool="${tool}"] span`);
+      moreButton.classList.toggle('holds-tool', !!inside);
+      $('more-label').textContent = inside?.textContent ?? 'More';
+      moreGroup.hidden = true;
+      moreButton.setAttribute('aria-expanded', 'false');
       $('nerve-bar').hidden = tool !== 'nerve';
       showTip();
     },
@@ -178,8 +260,8 @@ try {
     onView(mode, slicesVisible) {
       for (const b of viewButtons) b.setAttribute('aria-checked', String(b.dataset.view === mode));
       // Brightness presets act on the slice views; dim them when none is on screen.
-      presetChips.classList.toggle('is-dim', !slicesVisible);
-      presetChips.title = slicesVisible ? '' : 'Brightness presets apply to the slice views. The panoramic and 3D views have their own controls.';
+      brightButton.classList.toggle('is-dim', !slicesVisible);
+      brightButton.title = slicesVisible ? 'Brightness of the slice views' : 'Applies to the slice views. The panoramic and 3D views have their own.';
     },
     onContext(c) {
       context = c;
@@ -213,19 +295,32 @@ const TOOL_TIPS: Record<Tool, string> = {
   angle: 'Click the end of the first arm, then the corner, then the end of the second arm',
   roi: 'Click one corner of the area, then the opposite corner  ·  or drag across it',
   cut: 'Click the two ends of what you want to see, on any view or the 3D model  ·  or drag a line across a slice',
-  implant: 'Click where the top of the implant goes, on any view or the 3D model  ·  then click where its tip goes',
+  implant: 'Click where the top of the implant goes, on any view or the 3D model  ·  then click where its tip goes  ·  double-click for a standard upright one',
   scroll: 'Drag up or down to move through slices',
   window: 'Drag up or down for brightness, left or right for contrast',
   pan: 'Drag to move the image',
   zoom: 'Drag up or down to zoom',
 };
 
-/** One line saying what the pointer will do right now, most specific case first. */
+const TOOL_NAMES: Record<Tool, string> = {
+  nerve: 'Nerve canals', crosshair: 'Browse', ruler: 'Distance', angle: 'Angle', roi: 'Region', cut: 'Cut', implant: 'Implant',
+  scroll: 'Scroll', window: 'Contrast', pan: 'Pan', zoom: 'Zoom',
+};
+/** What the ? last said, kept while the pointer is over no view (it leaves the view on its way to the ?). */
+let lastTip: { tool: Tool; title: string; text: string } | null = null;
+
+/**
+ * What the pointer will do right now, most specific case first. It is said by the ? in the
+ * corner when that is pointed at; only a step that is under way, or a tool that does nothing
+ * where the pointer is, is said on the screen itself.
+ */
 function showTip(): void {
   const on = switches.tips && !!volume;
   tip.hidden = !on;
-  tip.parentElement!.classList.toggle('has-tip', on);
-  if (!on) return;
+  if (!on) {
+    hint.hidden = true;
+    return;
+  }
   const measuring = currentTool === 'ruler' || currentTool === 'angle' || currentTool === 'roi';
   let text = TOOL_TIPS[currentTool];
   if (context.placing) text = 'Now click where the tip goes, on any view or the 3D model  ·  double-click for a standard upright implant  ·  Esc cancels';
@@ -268,7 +363,24 @@ function showTip(): void {
   else if (context.hasCut && !context.alongImplant && currentTool === 'crosshair') text = context.cutThroughPoints
     ? 'Click an orange circle to bring the slices to that end, or drag it to move the end  ·  the magnifier shows the exact spot'
     : 'Drag the orange squares to adjust the cut';
-  tip.textContent = text;
+  const step = context.placing || context.pendingAngle || context.picking || text.startsWith('This tool does not work');
+  hint.hidden = !step;
+  if (step) hint.textContent = text.split('  ·  ').slice(0, 2).join('  ·  ');
+  const title = context.placing
+    ? 'Placing an implant'
+    : context.over === 'three'
+      ? '3D view'
+      : context.over === 'pano'
+        ? 'Panoramic'
+        : context.over === 'sections'
+          ? 'Cross-sections'
+          : context.over === 'cut'
+            ? context.alongImplant ? 'Along the implant' : 'Cut view'
+            : context.implant && currentTool === 'crosshair'
+              ? 'Implant'
+              : TOOL_NAMES[currentTool];
+  if (context.over !== null || step || !lastTip || lastTip.tool !== currentTool) lastTip = { tool: currentTool, title, text };
+  setHelp(tip, lastTip.title, lastTip.text.split('  ·  ').map((line) => line[0].toUpperCase() + line.slice(1)));
 }
 
 // ---- notices and progress ---------------------------------------------------------------
@@ -433,25 +545,35 @@ async function show(series: Series, token: number): Promise<void> {
 function fillPresets(): void {
   presetChips.replaceChildren(
     ...presets.map((p, i) => {
-      const chip = document.createElement('button');
-      chip.className = 'chip';
-      chip.dataset.preset = p.id;
-      chip.setAttribute('role', 'radio');
-      chip.textContent = p.label;
-      chip.title = `${p.label}: level ${p.center}, width ${p.width} (${i + 1})`;
-      chip.addEventListener('click', () => applyPreset(i));
-      return chip;
+      const item = document.createElement('button');
+      item.dataset.preset = p.id;
+      item.setAttribute('role', 'menuitemradio');
+      const label = document.createElement('span');
+      label.textContent = p.label;
+      const key = document.createElement('kbd');
+      key.textContent = String(i + 1);
+      item.append(label, key);
+      item.title = `Level ${p.center}, width ${p.width}`;
+      item.addEventListener('click', () => {
+        applyPreset(i);
+        closeMenus();
+      });
+      return item;
     }),
   );
   markPresets();
 }
 
-/** Lights the chip whose values match the current brightness window, if any. */
+/** Marks the preset whose values match the current brightness window, if any, and names it on the button. */
 function markPresets(): void {
-  for (const chip of Array.from(presetChips.children) as HTMLElement[]) {
-    const p = presets.find((x) => x.id === chip.dataset.preset);
-    chip.setAttribute('aria-checked', String(!!p && !!current && p.center === current[0] && p.width === current[1]));
+  let now = 'Custom';
+  for (const item of Array.from(presetChips.children) as HTMLElement[]) {
+    const p = presets.find((x) => x.id === item.dataset.preset);
+    const on = !!p && !!current && p.center === current[0] && p.width === current[1];
+    item.setAttribute('aria-checked', String(on));
+    if (on && now === 'Custom') now = p!.label;
   }
+  $('bright-now').textContent = now;
 }
 
 function applyPreset(index: number): void {
@@ -525,7 +647,7 @@ function listMeasurements(list: MeasureSummary[]): void {
   $('bone-bar').hidden = !editing;
   if (editing) {
     boneEditing = editing.implant!.id;
-    $('bone-text').textContent = `Bone height, ${editing.label}: ${editing.implant!.bone!.text}. Slide either mark along the line; the wheel turns the view about the implant.`;
+    $('bone-text').textContent = `${editing.label}  ·  ${editing.implant!.bone!.text}`;
     $('bone-reset').hidden = !editing.implant!.bone!.edited;
   }
 }
@@ -584,23 +706,26 @@ function implantRow(m: MeasureSummary): HTMLElement {
   const size = document.createElement('span');
   size.className = 'mark-value';
   size.textContent = im.size;
-  const fit = document.createElement('span');
-  fit.className = 'mark-where';
-  fit.textContent = im.abutment ? im.abutment.join('  ·  ') : 'No abutment';
-  go.append(size, fit);
-  if (im.sinus) {
-    // How much bone lies between it and the sinus; in red when that is little, or none.
-    const sinus = document.createElement('span');
-    sinus.className = im.sinus.near ? 'mark-where mark-sinus near' : 'mark-where mark-sinus';
-    sinus.textContent = im.sinus.text;
-    go.append(sinus);
+  go.append(size);
+  if (im.abutment) {
+    const fit = document.createElement('span');
+    fit.className = 'mark-where';
+    fit.textContent = im.abutment.join('  ·  ');
+    go.append(fit);
   }
-  if (im.nerve) {
-    // The same for the nerve canal, once the user has confirmed it.
-    const nerve = document.createElement('span');
-    nerve.className = im.nerve.near ? 'mark-where mark-nerve near' : 'mark-where mark-nerve';
-    nerve.textContent = im.nerve.text;
-    go.append(nerve);
+  if (im.sinus || im.nerve) {
+    // How much bone lies between it and the sinus, and the nerve canal once that is confirmed, on
+    // one line; in red when that is little, or none.
+    const near = document.createElement('span');
+    near.className = 'mark-where mark-near';
+    for (const [kind, what] of [['mark-nerve', im.nerve], ['mark-sinus', im.sinus]] as const) {
+      if (!what) continue;
+      const part = document.createElement('span');
+      part.className = what.near ? `${kind} near` : kind;
+      part.textContent = what.text;
+      near.append(part);
+    }
+    go.append(near);
   }
   go.addEventListener('click', () => viewer?.showMeasurement(m.id));
   const menu = rowButton('▾', 'mark-menu', 'Size, abutment and views for this implant', (b) => {
@@ -618,9 +743,19 @@ function implantRow(m: MeasureSummary): HTMLElement {
     bone.className = 'mark-bone';
     const text = document.createElement('span');
     text.textContent = im.bone.text;
-    // (In amber when the crest is not where the implant's top says it should be: worth a look with Edit.)
-    if (im.bone.check) text.className = 'check';
     bone.append(text);
+    if (!im.bone.found) {
+      bone.append(helpChip('No bone height', ['Nothing was found on this implant’s line to measure to', 'Lower jaw: confirm the nerve canals first', 'Front of either jaw: there is no canal or sinus on the line']));
+    } else if (im.bone.check) {
+      // The crest is not where the implant's top says it should be: worth a look with Edit.
+      const tag = document.createElement('span');
+      tag.className = 'mark-check';
+      tag.textContent = 'check';
+      bone.append(tag, helpChip('Check the crest', ['The crest was found further from the implant’s top than expected, or not found near it', 'Press Edit to see the line and slide the crest mark']));
+    }
+    const gap = document.createElement('span');
+    gap.className = 'mark-gap';
+    bone.append(gap);
     if (im.bone.found) {
       if (im.bone.edited) bone.append(rowButton('Reset', 'mark-add', 'Back to what the viewer measures', () => viewer?.resetBone(im.id)));
       bone.append(
@@ -652,6 +787,7 @@ function copyMeasurements(): void {
 
 const menus: { button: HTMLElement; menu: HTMLElement }[] = [
   { button: $('open'), menu: $('open-menu') },
+  { button: $('bright'), menu: $('bright-menu') },
   { button: $('marks'), menu: $('marks-menu') },
   { button: $('view'), menu: $('view-menu') },
 ];
@@ -804,10 +940,12 @@ function toggleFullscreen(): void {
 
 const fullscreenButton = $('fullscreen');
 fullscreenButton.hidden = !document.fullscreenEnabled;
-fullscreenButton.addEventListener('click', toggleFullscreen);
+fullscreenButton.addEventListener('click', () => {
+  closeMenus();
+  toggleFullscreen();
+});
 document.addEventListener('fullscreenchange', () => {
-  fullscreenButton.setAttribute('aria-pressed', String(!!document.fullscreenElement));
-  fullscreenButton.lastElementChild!.textContent = document.fullscreenElement ? 'Exit full' : 'Full screen';
+  $('fullscreen-label').textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
 });
 
 $('help').addEventListener('click', () => helpDialog.showModal());
@@ -845,13 +983,27 @@ for (const b of viewButtons) {
   });
 }
 
-moreButton.addEventListener('click', () => {
+// The less used tools open as a menu beside the rail, which then never grows past the screen.
+moreButton.addEventListener('click', (e) => {
   moreGroup.hidden = !moreGroup.hidden;
   moreButton.setAttribute('aria-expanded', String(!moreGroup.hidden));
-  moreButton.classList.toggle('holds-tool', moreGroup.hidden === true && !!moreGroup.querySelector('[aria-checked="true"]'));
-  remember('ctv.moreTools', moreGroup.hidden === true ? '0' : '1');
+  const at = moreButton.getBoundingClientRect();
+  moreGroup.style.left = `${Math.round(at.right + 8)}px`;
+  moreGroup.style.top = `${Math.round(Math.max(8, Math.min(at.top, window.innerHeight - moreGroup.offsetHeight - 8)))}px`;
+  if (e.detail > 0) moreButton.blur();
 });
-if (recall('ctv.moreTools') === '1') moreButton.click();
+window.addEventListener('pointerdown', (e) => {
+  if (!moreGroup.hidden && !(e.target as HTMLElement).closest?.('#more-tools, #tools-more')) {
+    moreGroup.hidden = true;
+    moreButton.setAttribute('aria-expanded', 'false');
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !moreGroup.hidden) {
+    moreGroup.hidden = true;
+    moreButton.setAttribute('aria-expanded', 'false');
+  }
+});
 
 // ---- choosing what to open --------------------------------------------------------------
 
@@ -1049,6 +1201,7 @@ for (const [key, id] of printItems) {
   });
 }
 let boneEditing = 0;
+setHelp($('bone-help'), 'Changing a bone height', ['Slide either mark along the line', 'The wheel turns the view about the implant', 'Reset goes back to the measured line']);
 $('bone-done').addEventListener('click', () => viewer?.editBone(null));
 $('bone-reset').addEventListener('click', () => viewer?.resetBone(boneEditing));
 

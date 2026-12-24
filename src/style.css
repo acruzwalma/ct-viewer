@@ -209,8 +209,9 @@ kbd {
 }
 
 .views .chip {
-  padding: 0 16px;
+  padding: 0 20px;
   color: var(--text);
+  font-size: 14.5px;
   font-weight: 600;
 }
 
@@ -220,8 +221,67 @@ kbd {
   cursor: default;
 }
 
-.chips.is-dim .chip {
-  opacity: 0.4;
+.btn.is-dim {
+  opacity: 0.45;
+}
+
+/* Brightness: one button that names the preset in use, and a menu of them. */
+.bright-label {
+  color: var(--muted);
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu-list > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--control);
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-list > button:hover {
+  background: var(--raised-hover);
+}
+
+.menu-list > button > span {
+  flex: 1;
+}
+
+.menu-list > button::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.menu-list > button[aria-checked='true'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.menu-list > button[aria-checked='true']::before {
+  background: var(--accent);
+}
+
+.bright-menu {
+  min-width: 220px;
+}
+
+.menu-note {
+  padding: 0 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .count {
@@ -380,12 +440,23 @@ kbd {
   font-size: 12px;
 }
 
-.mark-bone > span {
+.mark-bone > .mark-gap {
   flex: 1;
 }
 
-.mark-bone > span.check {
-  color: #ffc078;
+.mark-bone > .mark-check {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #ffc078;
+  color: #1a1300;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* What an implant lies near, on one line. */
+.mark-near {
+  display: flex;
+  gap: 8px;
 }
 
 .mark-bone button {
@@ -579,19 +650,34 @@ kbd {
   flex: 1;
 }
 
-.rail-group {
-  display: flex;
-  flex-direction: inherit;
-  gap: 4px;
-}
-
-/* The tool in use is inside the closed group: say so on the button that opens it. */
+/* The tool in use is in the More menu: the button that opens it says so. */
 .rail-more.holds-tool {
   color: var(--accent);
 }
 
-.rail-more[aria-expanded='true'] svg {
-  transform: rotate(180deg);
+/* The less used tools, as a menu beside the rail: each a row with its key. */
+.more-menu {
+  min-width: 190px;
+}
+
+.more-menu > .rail-btn {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--control);
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.more-menu > .rail-btn > span {
+  flex: 1;
+  text-align: left;
+}
+
+.more-menu > .rail-btn svg {
+  width: 17px;
+  height: 17px;
 }
 
 .rail-sep {
@@ -1116,27 +1202,101 @@ kbd {
   text-align: right;
 }
 
-/* One line under the views saying what the current tool does. */
-.tip {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 24px;
-  padding: 0 12px;
-  border-top: 1px solid var(--line);
+/* Help on hover: a small ? beside a thing, and the card it shows when pointed at. */
+.help-q {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+  font: 600 10.5px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  cursor: help;
+  opacity: 0.75;
+}
+
+.help-q:hover,
+.help-q:focus-visible {
+  opacity: 1;
+  border-color: var(--text);
+}
+
+.help-q[hidden] {
+  display: none;
+}
+
+.help-card {
+  position: fixed;
+  z-index: 100;
+  max-width: 300px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   background: var(--bar);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   color: var(--muted);
   font-size: 12px;
-  line-height: 23px;
-  text-align: center;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.help-card[hidden] {
+  display: none;
+}
+
+.help-card b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+
+.help-card div {
+  padding-left: 10px;
+  text-indent: -10px;
+}
+
+.help-card div::before {
+  content: '· ';
+}
+
+/* The ? for the view and tool in hand, in the corner of the views. */
+.tip-q {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  z-index: 6;
+  width: 20px;
+  height: 20px;
+  background: rgba(20, 23, 28, 0.9);
+  font-size: 13px;
+}
+
+/* A step that is under way, said over the bottom of the views until it is done. */
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 6;
+  transform: translateX(-50%);
+  max-width: calc(100% - 80px);
+  padding: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(20, 23, 28, 0.94);
+  color: var(--text);
+  font-size: 12.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: none;
 }
 
-.main.has-tip .stage {
-  bottom: 24px;
+.hint[hidden] {
+  display: none;
 }
 
 /* ---- empty state, progress, notices ---- */
@@ -2080,4 +2240,32 @@ kbd {
   border-top: 1px solid var(--line);
   font-size: 11px;
   line-height: 1.45;
+}
+
+/* The size menu: the link that brings out the long lengths. */
+.implant-chip.implant-more {
+  background: none;
+  color: var(--muted);
+}
+
+.implant-along[hidden] {
+  display: none;
+}
+
+/* Distances that are not a worry are said quietly; the ones that are stay red. */
+.mark-near > :not(.near) {
+  color: var(--muted);
+}
+
+/* A ? inside the list keeps its own look, whatever the list does to its buttons. */
+.mark-bone button.help-q,
+.mark-bone button.help-q:hover {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+  font-size: 10.5px;
 }
