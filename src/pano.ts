@@ -31,6 +31,8 @@ export interface Panorama {
   toVoxel(col: number, row: number): Vec3;
   /** Where a scan voxel falls in the image, and how far (mm) it lies from the slab's middle. */
   fromVoxel(voxel: Vec3): { col: number; row: number; offMm: number };
+  /** Half the slab's thickness (mm) at an image column and the height of an axial slice. */
+  halfAt(col: number, axialSlice: number): number;
   /**
    * The slab's centre line and two edges at the height of an axial slice, as flat [u, v] pairs
    * in the axial view's continuous voxel coordinates, for drawing on that view.
@@ -52,6 +54,22 @@ const EXTEND_MM = 40;
 const ABOVE_BITE_MM = 68;
 const BELOW_BITE_MM = 58;
 /** Edge enhancement, as panoramic machines apply: blur radius (mm) and strength. */
+/**
+ * Teeth that stand to one side of the slab: how far to each side of the slab's middle they are
+ * looked for, how near the middle a tooth must lie to be left alone (the slab is moved until it
+ * does), the most the slab is moved, and how far above and below the bite teeth are looked for.
+ */
+const TOOTH_REACH_MM = 14;
+const TOOTH_NEAR_MM = 3;
+const TOOTH_MOST_MM = 9;
+const TOOTH_HEIGHT_MM = 24;
+/**
+ * A tooth that still reaches past the slab after that: the slab is made thick enough there, and
+ * only there, for the tooth's far edge to lie this share of the way from the slab's middle to
+ * its edge; and never thicker than this (mm, each side of the middle).
+ */
+const TOOTH_INSIDE = 0.8;
+const TOOTH_WIDEST_MM = 17;
 const SHARPEN_MM = 0.6;
 const SHARPEN_AMOUNT = 0.6;
 
@@ -102,6 +120,8 @@ interface Arch {
   normalY: Float64Array;
   /** Offsets (mm) on a coarse grid: `levels` heights by `tracked` columns. */
   field: Float32Array;
+  /** How far (mm) tooth-dense material reaches from the slab's middle, on the same grid; 0 where there is none. */
+  reach: Float32Array;
   levels: number;
   tracked: number;
   /** Image columns between tracked columns, and height (mm) of the first level and between levels. */
@@ -705,16 +725,134 @@ async function findArch(vol: Volume, g: Grid, pace: Pacer): Promise<Arch> {
     for (let k = 0; k < levels; k++) field[k * tracked + c] = smooth[k];
   }
 
+  // ---- step 4: bring in teeth that stand to one side of the slab ---------------------------
+  //
+  // The slab follows the bone, and a tooth can stand well to one side of the bone's middle: a
+  // third molar inside the front edge of the ramus or out in the tuberosity, a canine in the
+  // palate. Such a tooth falls where the slab counts for little, and shows faintly or not at all.
+  // Teeth are known here by their enamel, the one thing in a jaw brighter than bone (dentine is
+  // not). At the heights where teeth are, each column looks to both sides for it:
+  //  - where the enamel's middle lies further than TOOTH_NEAR from the slab's middle, the slab
+  //    is moved over until it lies that near (a tooth standing alone to one side);
+  //  - how far the enamel then reaches from the middle is kept, and the image is made from a
+  //    slab thick enough there to hold it (a tooth standing beside another).
+  // Where the teeth are already well inside the slab neither does anything, so a panoramic that
+  // showed its teeth is the same as before.
+  const reachField = new Float32Array(levels * tracked);
+  {
+    const far = Math.ceil(TOOTH_REACH_MM / sampleStep);
+    const need = 1500 * (0.5 / sampleStep);
+    const kBite = Math.round(seed.biteMm / pitchZ - 0.5);
+    const kLow = Math.max(0, kBite - levelsFor(TOOTH_HEIGHT_MM));
+    const kHigh = Math.min(levels - 1, kBite + levelsFor(TOOTH_HEIGHT_MM));
+    const dense = new Uint8Array(2 * far + 1);
+    /** The enamel along a column's line at a level, about an offset: its weighted middle, and how far it reaches either way. */
+    const enamel = (k: number, c: number, off: number): { aside: number; reach: number } | null => {
+      const i = Math.min(n - 1, c * colStride);
+      const zb = k * slice;
+      let sum = 0;
+      let moment = 0;
+      let count = 0;
+      for (let q = -far; q <= far; q++) {
+        const t = q * sampleStep;
+        const x = Math.round((baseX[i] + (off + t) * normalX[i]) / pitchX - 0.5);
+        const y = Math.round((baseY[i] + (off + t) * normalY[i]) / pitchY - 0.5);
+        const v = x < 0 || y < 0 || x >= cx || y >= cy ? -32768 : coarse[zb + y * cx + x];
+        dense[q + far] = v > teethLevel ? 1 : 0;
+        if (v <= teethLevel) continue;
+        const w = Math.min(1500, v - teethLevel);
+        sum += w;
+        moment += w * t;
+        count++;
+      }
+      if (count < 3 || sum < need) return null;
+      // (A lone bright sample is a fleck or a streak, not enamel: it does not count towards the reach.)
+      let reach = 0;
+      for (let q = -far; q <= far; q++) {
+        if (!dense[q + far] || !(dense[q + far - 1] || dense[q + far + 1])) continue;
+        reach = Math.max(reach, Math.abs(q * sampleStep));
+      }
+      return { aside: moment / sum, reach };
+    };
+    const shift = new Float64Array(levels * tracked);
+    let moved = false;
+    for (let k = kLow; k <= kHigh; k++) {
+      for (let c = 0; c < tracked; c++) {
+        const found = enamel(k, c, field[k * tracked + c]);
+        if (!found || Math.abs(found.aside) <= TOOTH_NEAR_MM) continue;
+        shift[k * tracked + c] = Math.sign(found.aside) * Math.min(TOOTH_MOST_MM, Math.abs(found.aside) - TOOTH_NEAR_MM);
+        moved = true;
+      }
+      if (pace.due()) await pace.rest();
+    }
+    if (moved) {
+      // Evened out along the jaw and up the height, so the slab bends over to a tooth and back without a kink.
+      for (let k = kLow; k <= kHigh; k++) {
+        const along = gaussian(shift.subarray(k * tracked, (k + 1) * tracked), 2.5 / (colStride * colMm));
+        shift.set(along, k * tracked);
+      }
+      for (let c = 0; c < tracked; c++) {
+        for (let k = 0; k < levels; k++) column[k] = shift[k * tracked + c];
+        const smooth = gaussian(column, 2 / pitchZ);
+        for (let k = 0; k < levels; k++) field[k * tracked + c] += smooth[k];
+      }
+    }
+    // How far the enamel reaches from the slab's middle as it now stands: spread to the cells
+    // next to it and evened out, so the slab thickens and thins again gently.
+    const raw = new Float64Array(levels * tracked);
+    let any = false;
+    for (let k = kLow; k <= kHigh; k++) {
+      for (let c = 0; c < tracked; c++) {
+        const found = enamel(k, c, field[k * tracked + c]);
+        if (!found) continue;
+        raw[k * tracked + c] = found.reach;
+        any = any || found.reach > 0;
+      }
+      if (pace.due()) await pace.rest();
+    }
+    if (any) {
+      const wide = new Float64Array(levels * tracked);
+      for (let k = kLow; k <= kHigh; k++) {
+        for (let c = 0; c < tracked; c++) {
+          let most = 0;
+          for (let dk = -2; dk <= 2; dk++) {
+            const kk = k + dk;
+            if (kk < 0 || kk >= levels) continue;
+            for (let dc = -2; dc <= 2; dc++) {
+              const cc = c + dc;
+              if (cc >= 0 && cc < tracked && raw[kk * tracked + cc] > most) most = raw[kk * tracked + cc];
+            }
+          }
+          wide[k * tracked + c] = most;
+        }
+      }
+      for (let k = kLow; k <= kHigh; k++) {
+        const along = gaussian(wide.subarray(k * tracked, (k + 1) * tracked), 1.5 / (colStride * colMm));
+        // (Never less than what was measured at the cell itself.)
+        for (let c = 0; c < tracked; c++) reachField[k * tracked + c] = Math.max(raw[k * tracked + c], along[c]);
+      }
+    }
+  }
+
   return {
     n, baseX, baseY, normalX, normalY,
-    field, levels, tracked, colStride,
+    field, reach: reachField, levels, tracked, colStride,
     levelStartMm: 0.5 * pitchZ, levelStepMm: pitchZ,
     biteMm: seed.biteMm, colMm, air,
   };
 }
 
+/** How far (mm) tooth-dense material reaches from the slab's middle at an image column and height. */
+function reachAt(a: Arch, col: number, zMm: number): number {
+  return readField(a, a.reach, col, zMm);
+}
+
 /** The slab's sideways offset (mm) for an image column at a height, read from the coarse field. */
 function offsetAt(a: Arch, col: number, zMm: number): number {
+  return readField(a, a.field, col, zMm);
+}
+
+function readField(a: Arch, f: Float32Array, col: number, zMm: number): number {
   const fc = Math.min(a.tracked - 1, Math.max(0, col / a.colStride));
   const fk = Math.min(a.levels - 1, Math.max(0, (zMm - a.levelStartMm) / a.levelStepMm));
   const c0 = Math.floor(fc);
@@ -723,7 +861,6 @@ function offsetAt(a: Arch, col: number, zMm: number): number {
   const k1 = Math.min(a.levels - 1, k0 + 1);
   const tc = fc - c0;
   const tk = fk - k0;
-  const f = a.field;
   const low = f[k0 * a.tracked + c0] * (1 - tc) + f[k0 * a.tracked + c1] * tc;
   const high = f[k1 * a.tracked + c0] * (1 - tc) + f[k1 * a.tracked + c1] * tc;
   return low * (1 - tk) + high * tk;
@@ -757,6 +894,15 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
     half[i] = (front + (back - front) * smoothstep((fromMiddle - 0.25) / 0.5)) / 2;
   }
 
+  /**
+   * Half the slab's thickness (mm) for an image column at a height: the preset's, or more where
+   * a tooth reaches further from the slab's middle than the preset would hold.
+   */
+  const halfAt = (i: number, zMm: number): number => {
+    const reach = reachAt(a, i, zMm);
+    return reach > TOOTH_INSIDE * half[i] ? Math.max(half[i], Math.min(TOOTH_WIDEST_MM, reach / TOOTH_INSIDE)) : half[i];
+  };
+
   /** Middle of the slab (mm) for an image column at a height. */
   const centre = (i: number, zMm: number): [number, number] => {
     const off = offsetAt(a, i, zMm);
@@ -782,11 +928,12 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
   const fillTable = (zMm: number): void => {
     for (let i = 0; i < n; i++) {
       const [px, py] = centre(i, zMm);
+      const h = halfAt(i, zMm);
       let outside = 0;
       for (let k = 0; k < STEPS; k++) {
         const f = (k / (STEPS - 1)) * 2 - 1;
-        const fx = (px + f * half[i] * a.normalX[i]) / spX - 0.5;
-        const fy = (py + f * half[i] * a.normalY[i]) / spY - 0.5;
+        const fx = (px + f * h * a.normalX[i]) / spX - 0.5;
+        const fy = (py + f * h * a.normalY[i]) / spY - 0.5;
         const x0 = Math.floor(fx);
         const y0 = Math.floor(fy);
         const t = i * STEPS + k;
@@ -900,6 +1047,9 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       }
       return { col: best + 0.5, row: zTop - z + 0.5, offMm: Math.sqrt(bestD) };
     },
+    halfAt(col, axialSlice) {
+      return halfAt(Math.min(n - 1, Math.max(0, Math.floor(col))), (toVolume(2, axialSlice) + 0.5) * spZ);
+    },
     outline(axialSlice) {
       const z = toVolume(2, axialSlice);
       const zMm = (z + 0.5) * spZ;
@@ -913,12 +1063,13 @@ export async function buildPanorama(vol: Volume, slab: SlabPreset, onProgress: (
       for (let k = 0; k < count; k++) {
         const i = Math.min(n - 1, k * stride);
         const [px, py] = centre(i, zMm);
+        const h = halfAt(i, zMm);
         middle[2 * k] = u(px);
         middle[2 * k + 1] = v(py);
-        inner[2 * k] = u(px - half[i] * a.normalX[i]);
-        inner[2 * k + 1] = v(py - half[i] * a.normalY[i]);
-        outer[2 * k] = u(px + half[i] * a.normalX[i]);
-        outer[2 * k + 1] = v(py + half[i] * a.normalY[i]);
+        inner[2 * k] = u(px - h * a.normalX[i]);
+        inner[2 * k + 1] = v(py - h * a.normalY[i]);
+        outer[2 * k] = u(px + h * a.normalX[i]);
+        outer[2 * k + 1] = v(py + h * a.normalY[i]);
       }
       return { centre: middle, inner, outer };
     },

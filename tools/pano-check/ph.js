@@ -1,0 +1,12 @@
+// A fingerprint of each scan's panoramic (its size and every value), and a picture of it, under a tag.
+const { chromium } = require('playwright'); const fs = require('fs'); const S = '/tmp/claude-0/s/353964238383/scratchpad'; const tag = process.env.TAG || 'old';
+(async () => { const b = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] }); const out = {};
+  for (const scan of process.argv.slice(2)) { const p = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage(); p.on('pageerror', (e) => console.log('[pageerror]', e.message));
+    try { await p.goto(process.env.URL || 'http://localhost:4173/'); await p.setInputFiles('#pick-folder', (scan.startsWith('ToothFairy') ? S + '/tf2/dicom/' : S + '/public/') + scan); await p.waitForFunction(() => window.ctv.volume && !window.ctv.loading && window.ctv.viewer.pano, null, { timeout: 90000 }); await p.click('#views [data-view=pano]'); await p.waitForTimeout(600);
+      const r = await p.evaluate(() => { const pano = window.ctv.viewer.pano; let h = 2166136261; const d = pano.data; for (let i = 0; i < d.length; i++) { h ^= d[i] & 0xffff; h = Math.imul(h, 16777619); } const c = window.ctv.viewer.panoPane.picture(1200, false, { implants: false, nerves: false, sinus: false }); return { hash: (h >>> 0).toString(16), size: [pano.width, pano.height], jpg: c.toDataURL('image/jpeg', 0.85), data: Array.from(d.filter((_, i) => i % 1 === 0).slice(0, 0)) }; });
+      fs.writeFileSync(`${S}/shots/ph-${scan}-${tag}.jpg`, Buffer.from(r.jpg.split(',')[1], 'base64'));
+      // the values themselves too, kept small, for measuring how much a changed panoramic changed
+      const raw = await p.evaluate(() => { const pano = window.ctv.viewer.pano; const d = pano.data; const out = new Int16Array(Math.ceil(d.length / 4)); for (let i = 0, o = 0; i < d.length; i += 4) out[o++] = d[i]; let s = ''; const u = new Uint8Array(out.buffer); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); });
+      fs.writeFileSync(`${S}/shots/ph-${scan}-${tag}.i16`, Buffer.from(raw, 'base64')); out[scan] = { hash: r.hash, size: r.size }; console.log(scan, r.hash, r.size.join('x')); } catch (e) { console.log(scan, 'FAILED', String(e).slice(0, 100)); }
+    await p.context().close(); }
+  fs.writeFileSync(`${S}/shots/ph-${tag}-${process.pid}.json`, JSON.stringify(out)); await b.close(); })();

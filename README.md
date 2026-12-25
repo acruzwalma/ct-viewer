@@ -17,7 +17,16 @@ device and never uploaded. Not a medical device; not for diagnostic use.
 - Brightness presets in one menu, with the values shown beside the pointer while adjusting.
 - One-click panoramic: finds the jaws automatically, with or without teeth, and unrolls a
   curved slab that follows the bone at every height from the chin to the condyles. Click a
-  point on it to bring every view there.
+  point on it to bring every view there. Teeth that stand to one side of the bone's middle (a
+  third molar inside the front of the ramus or out in the tuberosity, a canine in the palate)
+  are brought in: at the heights where teeth are, the slab moves over to enamel standing alone
+  to one side, and is made thicker, there only, where enamel still reaches past it. Measured on
+  the 1979 teeth clinicians labelled in 94 held-back ToothFairy2 scans, by how much of each
+  tooth the slab takes in: third molars shown faintly went from 7 of 158 to 2 (both cut off by
+  the top of their scan), incisors from 12 to 7, 61 teeth are taken in better and none worse.
+  Every panoramic changes a little with it (on the 28 public scans, at most 2% of the picture by
+  more than 2% of its brightness range), and it takes about 0.05 s longer to make. Teeth are
+  known by enamel alone, so a tooth with no enamel in the scan is not brought in.
 - Cross-sections along the jaw, beside the panoramic: five upright slices, 2 mm apart and 1 mm
   thick, standing square to the arch at the spot clicked on the panoramic or the axial view,
   cheek side on the left. The wheel, over them or over the panoramic,
